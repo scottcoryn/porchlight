@@ -1,6 +1,6 @@
 name: Porchlight
 options:
-  bundleIdPrefix: app.porchlight
+  bundleIdPrefix: com.scottcoryn.porchlight
   deploymentTarget:
     iOS: "17.0"
   createIntermediateGroups: true
@@ -42,7 +42,7 @@ targets:
         buildPhase: none
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.porchlight.ios
+        PRODUCT_BUNDLE_IDENTIFIER: com.scottcoryn.porchlight
         PRODUCT_NAME: Porchlight
         INFOPLIST_FILE: Porchlight/Resources/Info.plist
         CODE_SIGN_ENTITLEMENTS: Porchlight/Resources/Porchlight.entitlements
@@ -67,7 +67,7 @@ targets:
       - target: Porchlight
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.porchlight.ios.tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.scottcoryn.porchlight.tests
         GENERATE_INFOPLIST_FILE: true
   PorchlightWidgets:
     type: app-extension
@@ -79,7 +79,7 @@ targets:
       - path: Shared
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.porchlight.ios.widgets
+        PRODUCT_BUNDLE_IDENTIFIER: com.scottcoryn.porchlight.widgets
         PRODUCT_NAME: PorchlightWidgets
         INFOPLIST_FILE: PorchlightWidgets/Info.plist
         GENERATE_INFOPLIST_FILE: false

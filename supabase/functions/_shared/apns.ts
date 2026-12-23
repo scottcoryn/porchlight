@@ -50,7 +50,7 @@ async function apnsJwt(): Promise<string | null> {
 
 export async function sendApns(deviceToken: string, payload: PushPayload): Promise<boolean> {
   const jwt = await apnsJwt();
-  const bundleId = Deno.env.get("APNS_BUNDLE_ID") ?? "app.porchlight.ios";
+  const bundleId = Deno.env.get("APNS_BUNDLE_ID") ?? "com.scottcoryn.porchlight";
   if (!jwt) {
     console.log("APNs credentials missing; skip push", payload.title);
     return false;

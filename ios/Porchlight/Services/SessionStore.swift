@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 enum SessionStore {
-    private static let service = "app.porchlight.ios"
+    private static let service = "com.scottcoryn.porchlight"
 
     static func save(token: String, userId: String) {
         set("access_token", token)

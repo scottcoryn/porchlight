@@ -103,7 +103,7 @@ supabase secrets set \
   TWILIO_VOICE_WEBHOOK_BASE=https://YOUR_PROJECT.functions.supabase.co \
   APNS_KEY_ID=xxxx \
   APNS_TEAM_ID=xxxx \
-  APNS_BUNDLE_ID=app.porchlight.ios \
+  APNS_BUNDLE_ID=com.scottcoryn.porchlight \
   APNS_PRIVATE_KEY="$(cat AuthKey_XXXX.p8)" \
   APNS_USE_SANDBOX=true \
   CRON_SECRET=replace-with-long-random-string
@@ -145,7 +145,7 @@ US A2P / voice compliance still applies to your Twilio account. Use a real paren
 
 ## 4. APNs push setup
 
-1. In Apple Developer, create an App ID for `app.porchlight.ios` with Push Notifications, Sign in with Apple, and Time Sensitive Notifications.
+1. In Apple Developer, create an App ID for `com.scottcoryn.porchlight` with Push Notifications, Sign in with Apple, and Time Sensitive Notifications. The widget extension uses `com.scottcoryn.porchlight.widgets`.
 2. Create an APNs Auth Key (`.p8`) and note the Key ID and Team ID.
 3. Store the key contents in `APNS_PRIVATE_KEY`. Keep `APNS_USE_SANDBOX=true` for development and TestFlight builds signed with a development/sandbox entitlement; set it to `false` for production.
 4. In Xcode, set your Team ID on the Porchlight target. The entitlements file already requests push, Sign in with Apple, and time-sensitive notifications.
@@ -171,7 +171,7 @@ For TestFlight / App Store:
 
 ## 6. Sign in with Apple + bundle ID
 
-1. Change `bundleIdPrefix` / `PRODUCT_BUNDLE_IDENTIFIER` in `ios/project.yml` if you are not using `app.porchlight.ios`.
+1. `ios/project.yml` already sets the App ID to `com.scottcoryn.porchlight`.
 2. Re-run `xcodegen generate`.
 3. In Supabase Apple provider settings, set the Services ID / bundle ID and the Apple secret.
 4. Add the iOS URL scheme / redirect `porchlight://auth-callback` if you enable web OAuth fallback. Native Sign in with Apple uses the identity token grant.
