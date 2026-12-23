@@ -49,18 +49,18 @@ final class DemoStore: ObservableObject {
     var teens: [TeenProfile] { family.teens }
 
     var selectedTeen: TeenProfile {
-        teen(selectedTeenId) ?? teens.first ?? TeenProfile(id: mayaId, displayName: "Maya", weeknightCurfew: "22:00", weekendCurfew: "23:30", onTimeStreak: 4)
+        teenProfile(for: selectedTeenId) ?? teens.first ?? TeenProfile(id: mayaId, displayName: "Maya", weeknightCurfew: "22:00", weekendCurfew: "23:30", onTimeStreak: 4)
     }
 
     var previewTeen: TeenProfile {
-        teen(previewTeenId) ?? selectedTeen
+        teenProfile(for: previewTeenId) ?? selectedTeen
     }
 
     var currentTeen: TeenProfile {
         role == .teen ? previewTeen : selectedTeen
     }
 
-    func teen(_ id: UUID) -> TeenProfile? {
+    func teenProfile(for id: UUID) -> TeenProfile? {
         family.teens.first { $0.id == id }
     }
 
@@ -86,7 +86,7 @@ final class DemoStore: ObservableObject {
         selectedTeenId = teenId
     }
 
-    func previewTeen(_ teenId: UUID) {
+    func selectPreviewTeen(_ teenId: UUID) {
         previewTeenId = teenId
         if role == .teen {
             currentUserId = teenId
@@ -124,7 +124,7 @@ final class DemoStore: ObservableObject {
             arriveHome(teenId: targetId)
         case .graceBuffer:
             resetEvening()
-            guard let teen = teen(targetId) else { return }
+            guard let teen = teenProfile(for: targetId) else { return }
             now = effectiveCurfewDate(for: teen, state: state(for: targetId))
             updateState(targetId) { state in
                 state.heartbeat = HeartbeatSample(
@@ -138,10 +138,10 @@ final class DemoStore: ObservableObject {
                 )
             }
             evaluate()
-            events.insert("Curfew hit. \(teen(targetId)?.displayName ?? "Teen") is 0.7 miles away and heading home — grace hold started.", at: 0)
+            events.insert("Curfew hit. \(teen.displayName) is 0.7 miles away and heading home — grace hold started.", at: 0)
         case .missedCurfew:
             resetEvening()
-            guard let teen = teen(targetId) else { return }
+            guard let teen = teenProfile(for: targetId) else { return }
             let curfew = effectiveCurfewDate(for: teen, state: state(for: targetId))
             now = curfew
             evaluate()
@@ -187,7 +187,7 @@ final class DemoStore: ObservableObject {
 
     func requestExtension(teenId: UUID? = nil) {
         let id = teenId ?? previewTeenId
-        guard let teen = teen(id) else { return }
+        guard let teen = teenProfile(for: id) else { return }
         updateState(id) { state in
             state.pendingExtension = ExtensionRequest(
                 id: UUID(),
@@ -216,7 +216,7 @@ final class DemoStore: ObservableObject {
     }
 
     func setTonightOverride(_ clock: String?, teenId: UUID) {
-        guard let teen = teen(teenId) else { return }
+        guard let teen = teenProfile(for: teenId) else { return }
         updateState(teenId) { state in
             state.overrideClock = clock
             state.night.effectiveCurfew = effectiveCurfewDate(for: teen, state: state)
@@ -238,14 +238,14 @@ final class DemoStore: ObservableObject {
             state.night.acknowledgedAt = now
             state.night.status = .acknowledged
         }
-        events.insert("Parent tapped I'm Awake for \(teen(teenId)?.displayName ?? "teen"). Escalation stopped.", at: 0)
+        events.insert("Parent tapped I'm Awake for \(teenProfile(for: teenId)?.displayName ?? "teen"). Escalation stopped.", at: 0)
     }
 
     func updateCurfews(teenId: UUID, weeknight: String, weekend: String) {
         guard let index = family.teens.firstIndex(where: { $0.id == teenId }) else { return }
         family.teens[index].weeknightCurfew = weeknight
         family.teens[index].weekendCurfew = weekend
-        if let teen = teen(teenId), var state = teenStates[teenId] {
+        if let teen = teenProfile(for: teenId), var state = teenStates[teenId] {
             state.night.effectiveCurfew = effectiveCurfewDate(for: teen, state: state)
             teenStates[teenId] = state
         }
@@ -288,7 +288,7 @@ final class DemoStore: ObservableObject {
     }
 
     private func evaluate(teenId: UUID) {
-        guard let teen = teen(teenId), var state = teenStates[teenId] else { return }
+        guard let teen = teenProfile(for: teenId), var state = teenStates[teenId] else { return }
         if state.night.arrivedAt != nil && state.night.quietArrival { return }
         if state.night.acknowledgedAt != nil { return }
 
@@ -389,7 +389,7 @@ final class DemoStore: ObservableObject {
     }
 
     private func makeState(teenId: UUID, battery: Int, lat: Double) -> TeenNightState {
-        let teen = teen(teenId) ?? TeenProfile(id: teenId, displayName: "Teen", weeknightCurfew: "22:00", weekendCurfew: "23:30", onTimeStreak: 0)
+        let teen = teenProfile(for: teenId) ?? TeenProfile(id: teenId, displayName: "Teen", weeknightCurfew: "22:00", weekendCurfew: "23:30", onTimeStreak: 0)
         var state = TeenNightState(
             teenId: teenId,
             nightId: nil,

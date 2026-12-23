@@ -18,7 +18,7 @@ struct TeenHomeView: View {
                     if model.demoMode, demo.teens.count > 1 {
                         Picker("Preview teen", selection: Binding(
                             get: { demo.previewTeenId },
-                            set: { demo.previewTeen($0) }
+                            set: { demo.selectPreviewTeen($0) }
                         )) {
                             ForEach(demo.teens) { teen in
                                 Text(teen.displayName).tag(teen.id)

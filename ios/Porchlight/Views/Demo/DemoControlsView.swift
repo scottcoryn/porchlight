@@ -61,7 +61,7 @@ struct DemoControlsView: View {
     }
 
     private var controlCaption: String {
-        let name = demo.teen(targetTeenId)?.displayName ?? "the selected teen"
+        let name = demo.teenProfile(for: targetTeenId)?.displayName ?? "the selected teen"
         return "Scenarios run for \(name), except Reset evening and All Home On Time."
     }
 }
