@@ -193,7 +193,7 @@ struct StatusPill: View {
                 .fixedSize(horizontal: true, vertical: false)
         }
         .foregroundStyle(color)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, compact ? 9 : 10)
         .padding(.vertical, compact ? 5 : 6)
         .background(color.opacity(0.16), in: Capsule())
         .lineLimit(1)
@@ -233,17 +233,11 @@ struct PorchlightCountdownRing: View {
 
     var body: some View {
         ZStack {
-            RadialGradient(
-                colors: [state.color.opacity(0.18), Color.clear],
-                center: .center,
-                startRadius: 12,
-                endRadius: size * 0.78
-            )
-            .frame(width: size * 1.42, height: size * 1.42)
-            .allowsHitTesting(false)
             Circle()
-                .stroke(Color.white.opacity(0.08), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .strokeBorder(Color.white.opacity(0.08), lineWidth: lineWidth)
+                .frame(width: size, height: size)
             Circle()
+                .inset(by: lineWidth / 2)
                 .trim(from: 0, to: clampedProgress)
                 .stroke(
                     state.color.opacity(0.55),
@@ -251,8 +245,10 @@ struct PorchlightCountdownRing: View {
                 )
                 .rotationEffect(.degrees(-90))
                 .blur(radius: 8)
+                .frame(width: size, height: size)
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.6), value: clampedProgress)
             Circle()
+                .inset(by: lineWidth / 2)
                 .trim(from: 0, to: clampedProgress)
                 .stroke(
                     state.color,
@@ -260,6 +256,7 @@ struct PorchlightCountdownRing: View {
                 )
                 .rotationEffect(.degrees(-90))
                 .shadow(color: state.color.opacity(0.55), radius: 10)
+                .frame(width: size, height: size)
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.6), value: clampedProgress)
             tipDot
             VStack(spacing: 2) {
@@ -291,6 +288,16 @@ struct PorchlightCountdownRing: View {
             }
         }
         .frame(width: size, height: size)
+        .background(
+            RadialGradient(
+                colors: [state.color.opacity(0.18), Color.clear],
+                center: .center,
+                startRadius: 12,
+                endRadius: (size + 84) / 2
+            )
+            .frame(width: size + 84, height: size + 84)
+            .allowsHitTesting(false)
+        )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(eyebrow)
         .accessibilityValue("\(value) \(unit). \(caption)")

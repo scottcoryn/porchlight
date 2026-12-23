@@ -339,7 +339,7 @@ struct TonightParentView: View {
                         size: 192
                     )
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 2)
+                    .padding(.vertical, 14)
 
                     teenStatusCard
                     metricTiles
@@ -548,11 +548,11 @@ struct TonightParentView: View {
                             .foregroundStyle(Theme.textPrimary)
                             .lineLimit(1)
                         Text(teenSubtitle(teen, night: night))
-                            .font(.subheadline)
+                            .font(.footnote)
                             .foregroundStyle(Theme.textSecondary)
                             .monospacedDigit()
                             .lineLimit(1)
-                            .minimumScaleFactor(0.85)
+                            .minimumScaleFactor(0.9)
                     }
                     .layoutPriority(1)
                     Spacer(minLength: 8)
@@ -665,7 +665,7 @@ struct TonightParentView: View {
             return "Arrived after curfew"
         default:
             if let curfew = night?.effectiveCurfew {
-                return "\(DemoStore.timeString(curfew)) curfew"
+                return "Curfew \(DemoStore.timeString(curfew))"
             }
             return teen.weeknightCurfew
         }
