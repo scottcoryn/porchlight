@@ -173,6 +173,7 @@ struct FamilySnapshot: Codable, Equatable {
     var homeLocations: [HomeLocation]
     var caregivers: [Caregiver]
     var caregiverRoutes: [TeenCaregiverRoute]
+    var allHomeStreak: Int
 
     init(
         id: UUID,
@@ -188,7 +189,8 @@ struct FamilySnapshot: Codable, Equatable {
         teens: [TeenProfile],
         homeLocations: [HomeLocation] = [],
         caregivers: [Caregiver] = [],
-        caregiverRoutes: [TeenCaregiverRoute] = []
+        caregiverRoutes: [TeenCaregiverRoute] = [],
+        allHomeStreak: Int = 0
     ) {
         self.id = id
         self.name = name
@@ -204,6 +206,7 @@ struct FamilySnapshot: Codable, Equatable {
         self.homeLocations = homeLocations
         self.caregivers = caregivers
         self.caregiverRoutes = caregiverRoutes
+        self.allHomeStreak = allHomeStreak
     }
 }
 

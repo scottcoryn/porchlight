@@ -171,11 +171,11 @@ struct SleepReportView: View {
                             .font(.system(.subheadline, weight: .semibold))
                             .foregroundStyle(Theme.textPrimary)
                             .lineLimit(1)
-                        Text(arrivalSubtitle(row))
+                        Text("\(arrivalSubtitle(row)) · \(row.streak) night streak")
                             .font(Theme.captionFont)
                             .foregroundStyle(Theme.textSecondary)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.85)
+                            .minimumScaleFactor(0.8)
                     }
                     .layoutPriority(1)
                     Spacer(minLength: 8)
@@ -230,7 +230,10 @@ struct SleepReportView: View {
     }
 
     private var streakCaption: String {
-        let streak = rows.map(\.streak).min() ?? 0
+        let streak = model.parentTeens.count > 1 ? model.allHomeStreak : (rows.first?.streak ?? 0)
+        if model.parentTeens.count > 1 {
+            return "All-home streak · \(streak) night\(streak == 1 ? "" : "s")"
+        }
         return "\(streak) night\(streak == 1 ? "" : "s") on time in a row"
     }
 
@@ -407,14 +410,18 @@ struct TonightParentView: View {
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
             Spacer(minLength: 8)
-            Text("Bypass armed")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(Color(hex: 0xFFB84D))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color(hex: 0xFFB84D).opacity(0.14), in: Capsule())
+            Button { showBypass = true } label: {
+                Text(model.wakeUpReady ? "Wake-up ready" : "Set up wake-up")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color(hex: 0xFFB84D))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color(hex: 0xFFB84D).opacity(0.14), in: Capsule())
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -600,17 +607,17 @@ struct TonightParentView: View {
         HStack(spacing: 12) {
             Button { showBypass = true } label: {
                 metricTile(
-                    eyebrow: "EMERGENCY BYPASS",
-                    value: "Armed",
-                    detail: "Only if curfew is missed",
-                    valueColor: Color(hex: 0x4CD4A0)
+                    eyebrow: "WAKE-UP CALL",
+                    value: model.wakeUpReady ? "Ready" : "Set up",
+                    detail: model.wakeUpReady ? "Rings through silent" : "Tap to set up",
+                    valueColor: model.wakeUpReady ? Color(hex: 0x4CD4A0) : Color(hex: 0xFFB84D)
                 )
             }
             .buttonStyle(.plain)
             metricTile(
-                eyebrow: "ON-TIME STREAK",
-                value: "\(householdStreak) night\(householdStreak == 1 ? "" : "s")",
-                detail: "No calls this week",
+                eyebrow: streakEyebrow,
+                value: "\(displayedStreak) night\(displayedStreak == 1 ? "" : "s")",
+                detail: streakDetail,
                 valueColor: Theme.textPrimary
             )
         }
@@ -633,14 +640,30 @@ struct TonightParentView: View {
             Text(detail)
                 .font(Theme.captionFont)
                 .foregroundStyle(Theme.textSecondary)
-                .lineLimit(2)
-                .minimumScaleFactor(0.85)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
         .twilightGlassCard(padding: 14)
     }
 
-    private var householdStreak: Int {
-        model.parentTeens.map(\.onTimeStreak).min() ?? 0
+    private var displayedStreak: Int {
+        if model.parentTeens.count == 1 {
+            return model.parentTeens.first?.onTimeStreak ?? 0
+        }
+        return model.allHomeStreak
+    }
+
+    private var streakEyebrow: String {
+        if model.parentTeens.count == 1, let name = model.parentTeens.first?.displayName {
+            return "\(name)'s Streak"
+        }
+        return "ALL-HOME STREAK"
+    }
+
+    private var streakDetail: String {
+        let count = model.parentTeens.count
+        if count <= 1 { return "On time in a row" }
+        return "All \(count) on time"
     }
 
     private var liveActivityCard: some View {

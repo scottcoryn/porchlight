@@ -21,6 +21,7 @@ struct TeenDetailView: View {
                     Section("Tonight") {
                         LabeledContent("Destination", value: destinationLabel)
                         LabeledContent("Status", value: model.teenState(for: teen.id)?.night.status.label ?? "Evening underway")
+                        LabeledContent("On-time streak", value: "\(teen.onTimeStreak) night\(teen.onTimeStreak == 1 ? "" : "s")")
                     }
                     Section("Default home") {
                         Picker("Home", selection: $defaultHomeId) {

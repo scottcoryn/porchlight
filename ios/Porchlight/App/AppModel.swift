@@ -17,6 +17,7 @@ final class AppModel: ObservableObject {
     @Published var parentTab = 0
     @Published var morningReportPushEnabled = true
     @Published var morningReportTime = MorningReportClock.defaultTime
+    @Published var wakeUpReady: Bool
 
     let demo = DemoStore()
     let location = LocationService()
@@ -26,6 +27,11 @@ final class AppModel: ObservableObject {
 
     init() {
         demoMode = UserDefaults.standard.object(forKey: "porchlight.demoMode") as? Bool ?? true
+        if let stored = UserDefaults.standard.object(forKey: "porchlight.wakeUpReady") as? Bool {
+            wakeUpReady = stored
+        } else {
+            wakeUpReady = demoMode
+        }
         if demoMode {
             isSignedIn = true
             role = .parent
@@ -108,6 +114,17 @@ final class AppModel: ObservableObject {
                 streak: teen.onTimeStreak
             )
         }
+    }
+
+    func markWakeUpReady() {
+        wakeUpReady = true
+        UserDefaults.standard.set(true, forKey: "porchlight.wakeUpReady")
+    }
+
+    var allHomeStreak: Int {
+        if demoMode { return demo.family.allHomeStreak }
+        if let stored = family?.allHomeStreak, stored > 0 { return stored }
+        return parentTeens.map(\.onTimeStreak).min() ?? 0
     }
 
     func setDemoMode(_ enabled: Bool) {
@@ -225,7 +242,8 @@ final class AppModel: ObservableObject {
                 teens: teens,
                 homeLocations: homes,
                 caregivers: caregivers,
-                caregiverRoutes: routes
+                caregiverRoutes: routes,
+                allHomeStreak: teens.map(\.onTimeStreak).min() ?? 0
             )
             if selectedTeenId == nil {
                 selectedTeenId = teens.first?.id

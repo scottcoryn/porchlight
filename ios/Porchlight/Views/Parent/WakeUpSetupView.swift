@@ -32,6 +32,9 @@ struct WakeUpSetupView: View {
                     Button("Export Porchlight contact card") {
                         shareURL = try? ContactCardExporter.writeTemporaryCard(phoneNumber: alertNumber)
                         showShare = shareURL != nil
+                        if shareURL != nil {
+                            model.markWakeUpReady()
+                        }
                     }
                     .buttonStyle(PorchButtonStyle())
 

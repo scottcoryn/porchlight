@@ -55,7 +55,7 @@ final class DemoStore: ObservableObject {
     var teens: [TeenProfile] { family.teens }
 
     var selectedTeen: TeenProfile {
-        teenProfile(for: selectedTeenId) ?? teens.first ?? TeenProfile(id: johnnyId, displayName: "Johnny", weeknightCurfew: "22:30", weekendCurfew: "00:00", onTimeStreak: 5)
+        teenProfile(for: selectedTeenId) ?? teens.first ?? TeenProfile(id: johnnyId, displayName: "Johnny", weeknightCurfew: "22:30", weekendCurfew: "00:00", onTimeStreak: 12)
     }
 
     var previewTeen: TeenProfile {
@@ -546,14 +546,14 @@ final class DemoStore: ObservableObject {
     }
 
     private func bootstrap() {
-        let johnny = TeenProfile(id: johnnyId, displayName: "Johnny", weeknightCurfew: "22:30", weekendCurfew: "00:00", onTimeStreak: 5)
-        let jayce = TeenProfile(id: jayceId, displayName: "Jayce", weeknightCurfew: "22:00", weekendCurfew: "23:30", onTimeStreak: 7)
+        let johnny = TeenProfile(id: johnnyId, displayName: "Johnny", weeknightCurfew: "22:30", weekendCurfew: "00:00", onTimeStreak: 12)
+        let jayce = TeenProfile(id: jayceId, displayName: "Jayce", weeknightCurfew: "22:00", weekendCurfew: "23:30", onTimeStreak: 6)
         let solange = TeenProfile(
             id: solangeId,
             displayName: "Solange",
             weeknightCurfew: "23:00",
             weekendCurfew: "00:30",
-            onTimeStreak: 3,
+            onTimeStreak: 9,
             trackingMode: .curfewWindow,
             privacyWindowMinutes: 30
         )
@@ -574,6 +574,7 @@ final class DemoStore: ObservableObject {
             Caregiver(id: stephanieId, displayName: "Stephanie", role: "Co-Parent", phoneE164: "+15555550102", alertEnabled: true),
             Caregiver(id: karaId, displayName: "Kara", role: "Caregiver", phoneE164: "+15555550103", alertEnabled: true)
         ]
+        family.allHomeStreak = 6
         family.caregiverRoutes = [johnnyId, jayceId, solangeId].flatMap { teenId in
             [
                 TeenCaregiverRoute(id: UUID(), teenId: teenId, homeLocationId: nil, parent1CaregiverId: scottId, parent2CaregiverId: stephanieId),
