@@ -313,6 +313,7 @@ struct TonightParentView: View {
     @State private var showDemo = false
     @State private var showBypass = false
     @State private var detailTeenId: UUID?
+    @State private var focusedTeenId: UUID?
 
     var body: some View {
         NavigationStack {
@@ -340,6 +341,7 @@ struct TonightParentView: View {
                         value: ringValue,
                         unit: ringUnit,
                         caption: ringCaption,
+                        subject: ringSubject,
                         size: 192
                     )
                     .frame(maxWidth: .infinity)
@@ -471,25 +473,51 @@ struct TonightParentView: View {
         return formatter.string(from: model.demoMode ? demo.now : Date())
     }
 
+    private var tonightNow: Date {
+        model.demoMode ? demo.now : Date()
+    }
+
+    private var allTeensHome: Bool {
+        !model.parentTeens.isEmpty && model.parentTeens.allSatisfy { teen in
+            let status = model.teenState(for: teen.id)?.night.status ?? .pending
+            return model.isTeenHome(teen.id) || status.isArrivedHome
+        }
+    }
+
     private var featuredTeen: TeenProfile? {
+        if let focusedTeenId, let focused = model.parentTeens.first(where: { $0.id == focusedTeenId }) {
+            return focused
+        }
+        let urgent = model.parentTeens.filter { teen in
+            let status = model.teenState(for: teen.id)?.night.status ?? .pending
+            return status == .leftAfterArrival || status == .escalating || status == .missed
+        }
+        if let nextUrgent = urgent.min(by: soonerCurfew) {
+            return nextUrgent
+        }
         let stillOut = model.parentTeens.filter { teen in
             let status = model.teenState(for: teen.id)?.night.status ?? .pending
-            return status != .arrivedOnTime && status != .arrivedDuringGrace && status != .arrivedLate
+            return !model.isTeenHome(teen.id) && !status.isArrivedHome
         }
-        return stillOut.min { lhs, rhs in
-            let left = model.teenState(for: lhs.id)?.night.effectiveCurfew ?? .distantFuture
-            let right = model.teenState(for: rhs.id)?.night.effectiveCurfew ?? .distantFuture
-            return left < right
-        } ?? model.parentTeens.first
+        return stillOut.min(by: soonerCurfew) ?? model.parentTeens.first
+    }
+
+    private func soonerCurfew(_ lhs: TeenProfile, _ rhs: TeenProfile) -> Bool {
+        let left = model.teenState(for: lhs.id)?.night.effectiveCurfew ?? .distantFuture
+        let right = model.teenState(for: rhs.id)?.night.effectiveCurfew ?? .distantFuture
+        return left < right
     }
 
     private var ringState: PorchlightRingState {
-        let statuses = model.parentTeens.map { model.teenState(for: $0.id)?.night.status ?? .pending }
-        if statuses.contains(where: { $0 == .missed || $0 == .escalating || $0 == .arrivedLate || $0 == .leftAfterArrival }) {
+        if allTeensHome { return .safe }
+        guard let teen = featuredTeen else { return .waiting }
+        let status = model.teenState(for: teen.id)?.night.status ?? .pending
+        if status == .missed || status == .escalating || status == .leftAfterArrival || status == .arrivedLate {
             return .alert
         }
-        if !model.parentTeens.isEmpty && model.parentTeens.allSatisfy({ model.isTeenHome($0.id) }) {
-            return .safe
+        if model.isTeenHome(teen.id) || status.isArrivedHome { return .safe }
+        if let curfew = model.teenState(for: teen.id)?.night.effectiveCurfew, tonightNow >= curfew {
+            return .alert
         }
         return .waiting
     }
@@ -497,12 +525,19 @@ struct TonightParentView: View {
     private var ringProgress: Double {
         if ringState == .safe { return 1 }
         guard let teen = featuredTeen, let curfew = model.teenState(for: teen.id)?.night.effectiveCurfew else { return 0.08 }
-        let now = model.demoMode ? demo.now : Date()
         let window: TimeInterval = 4 * 3600
         let start = curfew.addingTimeInterval(-window)
-        if now >= curfew { return 1 }
-        if now <= start { return 0.08 }
-        return now.timeIntervalSince(start) / window
+        if tonightNow >= curfew { return 1 }
+        if tonightNow <= start { return 0.08 }
+        return tonightNow.timeIntervalSince(start) / window
+    }
+
+    private var ringSubject: String {
+        if allTeensHome {
+            let count = model.parentTeens.count
+            return count == 1 ? (model.parentTeens.first?.displayName.uppercased() ?? "HOME") : "ALL \(count) HOME"
+        }
+        return featuredTeen?.displayName.uppercased() ?? ""
     }
 
     private var ringEyebrow: String {
@@ -516,8 +551,10 @@ struct TonightParentView: View {
     private var ringValue: String {
         if ringState == .safe { return "Home" }
         guard let teen = featuredTeen, let curfew = model.teenState(for: teen.id)?.night.effectiveCurfew else { return "—" }
-        let now = model.demoMode ? demo.now : Date()
-        let remaining = max(0, curfew.timeIntervalSince(now))
+        let remaining = curfew.timeIntervalSince(tonightNow)
+        if remaining < 0 {
+            return "\(max(1, Int((-remaining) / 60)))"
+        }
         if remaining >= 3600 {
             return "\(Int(remaining) / 3600)h"
         }
@@ -527,14 +564,18 @@ struct TonightParentView: View {
     private var ringUnit: String {
         if ringState == .safe { return "" }
         guard let teen = featuredTeen, let curfew = model.teenState(for: teen.id)?.night.effectiveCurfew else { return "" }
-        let now = model.demoMode ? demo.now : Date()
-        return curfew.timeIntervalSince(now) >= 3600 ? "" : "min"
+        let remaining = curfew.timeIntervalSince(tonightNow)
+        if remaining < 0 { return "late" }
+        return remaining >= 3600 ? "" : "min"
     }
 
     private var ringCaption: String {
-        if ringState == .safe { return "Everyone is home" }
+        if allTeensHome { return "Everyone is home" }
         guard let teen = featuredTeen, let curfew = model.teenState(for: teen.id)?.night.effectiveCurfew else {
             return "Waiting on tonight's check-in"
+        }
+        if model.isTeenHome(teen.id) || (model.teenState(for: teen.id)?.night.status.isArrivedHome ?? false) {
+            return "\(teen.displayName) is home"
         }
         return "\(DemoStore.timeString(curfew)) curfew"
     }
@@ -559,36 +600,58 @@ struct TonightParentView: View {
         let state = model.teenState(for: teen.id)
         let night = state?.night
         let status = night?.status ?? .pending
+        let focused = featuredTeen?.id == teen.id
         return VStack(alignment: .leading, spacing: 10) {
-            Button {
-                if model.demoMode { demo.selectTeen(teen.id) }
-                model.selectedTeenId = teen.id
-                detailTeenId = teen.id
-            } label: {
-                HStack(spacing: 12) {
-                    TeenAvatar(name: teen.displayName, tint: statusColor(status))
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(teen.displayName)
-                            .font(.system(.headline, design: .rounded, weight: .semibold))
-                            .foregroundStyle(Theme.textPrimary)
-                            .lineLimit(1)
-                        Text(teenSubtitle(teen, night: night))
-                            .font(.footnote)
-                            .foregroundStyle(Theme.textSecondary)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.9)
+            HStack(spacing: 10) {
+                Button {
+                    focusTeen(teen)
+                } label: {
+                    HStack(spacing: 12) {
+                        TeenAvatar(name: teen.displayName, tint: statusColor(status))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(teen.displayName)
+                                .font(.system(.headline, design: .rounded, weight: .semibold))
+                                .foregroundStyle(Theme.textPrimary)
+                                .lineLimit(1)
+                            Text(teenSubtitle(teen, night: night))
+                                .font(.footnote)
+                                .foregroundStyle(Theme.textSecondary)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+                        .layoutPriority(1)
+                        Spacer(minLength: 6)
+                        StatusPill(
+                            text: pillText(status, home: model.isTeenHome(teen.id)),
+                            color: statusColor(status),
+                            compact: true
+                        )
                     }
-                    .layoutPriority(1)
-                    Spacer(minLength: 8)
-                    StatusPill(
-                        text: pillText(status, home: model.isTeenHome(teen.id)),
-                        color: statusColor(status),
-                        compact: true
-                    )
                 }
+                .buttonStyle(.plain)
+
+                Button {
+                    openTeenDetail(teen)
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(width: 28, height: 36)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(teen.displayName) details")
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(focused ? Color(hex: 0xFFB84D).opacity(0.08) : Color.clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(focused ? Color(hex: 0xFFB84D).opacity(0.7) : Color.clear, lineWidth: 1.5)
+            )
 
             if let request = state?.pendingExtension, request.status == "pending" {
                 Text("\(request.teenName) asked for +15 min")
@@ -726,35 +789,50 @@ struct TonightParentView: View {
         }
     }
 
+    private func focusTeen(_ teen: TeenProfile) {
+        if model.demoMode { demo.selectTeen(teen.id) }
+        model.selectedTeenId = teen.id
+        if focusedTeenId == teen.id {
+            detailTeenId = teen.id
+        } else {
+            focusedTeenId = teen.id
+        }
+    }
+
+    private func openTeenDetail(_ teen: TeenProfile) {
+        if model.demoMode { demo.selectTeen(teen.id) }
+        model.selectedTeenId = teen.id
+        focusedTeenId = teen.id
+        detailTeenId = teen.id
+    }
+
     private func teenSubtitle(_ teen: TeenProfile, night: NightRecord?) -> String {
         let status = night?.status ?? .pending
-        if let destination = model.destination(for: teen.id), destination.source != "primary" {
-            return destination.label
-        }
-        switch status {
-        case .leftAfterArrival:
-            return "Left home!"
-        case .arrivedOnTime, .arrivedDuringGrace:
-            if let arrived = night?.arrivedAt {
-                return "Home \(DemoStore.timeString(arrived)) · on time"
-            }
-            return "Home safe"
-        case .graceHold:
-            if let curfew = night?.effectiveCurfew {
-                return "Heading home · ~\(DemoStore.timeString(curfew))"
-            }
-            return "Heading home"
-        case .arrivedLate:
+        if status == .leftAfterArrival { return "Left home!" }
+        if status.isArrivedHome || model.isTeenHome(teen.id) {
             if let arrived = night?.arrivedAt {
                 return "Arrived \(DemoStore.timeString(arrived))"
             }
-            return "Arrived after curfew"
-        default:
-            if let curfew = night?.effectiveCurfew {
-                return "Curfew \(DemoStore.timeString(curfew))"
-            }
-            return teen.weeknightCurfew
+            return "Home safe"
         }
+        guard let curfew = night?.effectiveCurfew else { return teen.weeknightCurfew }
+        let remaining = curfew.timeIntervalSince(tonightNow)
+        if remaining < 0 {
+            let past = max(1, Int((-remaining) / 60))
+            if past >= 60 {
+                return "\(past / 60)h \(past % 60)m past curfew"
+            }
+            return "\(past)m past curfew"
+        }
+        return "\(DemoStore.timeString(curfew)) · in \(shortCountdown(remaining))"
+    }
+
+    private func shortCountdown(_ remaining: TimeInterval) -> String {
+        let total = max(0, Int(remaining))
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        if hours > 0 { return "\(hours)h \(minutes)m" }
+        return "\(minutes)m"
     }
 
     private func pillText(_ status: NightStatus, home: Bool) -> String {

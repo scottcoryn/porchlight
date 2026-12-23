@@ -222,6 +222,7 @@ struct PorchlightCountdownRing: View {
     var value: String
     var unit: String
     var caption: String
+    var subject: String = ""
     var size: CGFloat = 192
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -260,6 +261,14 @@ struct PorchlightCountdownRing: View {
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.6), value: clampedProgress)
             tipDot
             VStack(spacing: 2) {
+                if !subject.isEmpty {
+                    Text(subject)
+                        .font(.system(.caption2, weight: .semibold))
+                        .tracking(1.4)
+                        .foregroundStyle(Color(hex: 0xFFB84D))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
                 Text(eyebrow)
                     .font(.system(.caption, weight: .semibold))
                     .tracking(1.2)
