@@ -29,14 +29,26 @@ struct DemoControlsView: View {
 
             ForEach(DemoScenario.allCases) { scenario in
                 Button(scenario.title) {
-                    if scenario == .allHomeOnTime || scenario == .idle {
+                    if scenario == .allHomeOnTime || scenario == .idle || scenario == .momsHouse {
                         demo.run(scenario)
                     } else {
                         demo.run(scenario, teenId: targetTeenId)
                     }
+                    Task { await model.refreshLiveActivity() }
                 }
                 .buttonStyle(PorchButtonStyle(filled: scenario != .idle))
             }
+
+            Button(model.liveActivity.isActive ? "End Lock Screen Live Activity" : "Start Lock Screen Live Activity") {
+                Task {
+                    if model.liveActivity.isActive {
+                        await model.endLiveActivity()
+                    } else {
+                        await model.startLiveActivity()
+                    }
+                }
+            }
+            .buttonStyle(PorchButtonStyle(filled: false))
 
             Button(demo.role == .parent ? "Switch to Teen Mode" : "Switch to Parent Mode") {
                 let next: FamilyRole = demo.role == .parent ? .teen : .parent

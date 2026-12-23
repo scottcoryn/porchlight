@@ -25,6 +25,7 @@ targets:
           - Resources/Assets.xcassets/**
           - Resources/Config.plist
           - Resources/Porchlight.storekit
+      - path: Shared
       - path: Porchlight/Resources
         buildPhase: resources
         excludes:
@@ -48,6 +49,9 @@ targets:
         CODE_SIGN_STYLE: Automatic
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: false
+    dependencies:
+      - target: PorchlightWidgets
+        embed: true
     scheme:
       storeKitConfiguration: Porchlight/Resources/Porchlight.storekit
       testTargets:
@@ -63,3 +67,30 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.porchlight.ios.tests
         GENERATE_INFOPLIST_FILE: true
+  PorchlightWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: PorchlightWidgets
+        excludes:
+          - Info.plist
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.porchlight.ios.widgets
+        PRODUCT_NAME: PorchlightWidgets
+        INFOPLIST_FILE: PorchlightWidgets/Info.plist
+        GENERATE_INFOPLIST_FILE: false
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: true
+        APPLICATION_EXTENSION_API_ONLY: true
+        LD_RUNPATH_SEARCH_PATHS:
+          - $(inherited)
+          - "@executable_path/Frameworks"
+          - "@executable_path/../../Frameworks"
+    info:
+      path: PorchlightWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: PorchlightWidgets
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

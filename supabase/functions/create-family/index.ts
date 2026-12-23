@@ -55,6 +55,27 @@ Deno.serve(async (req) => {
       parent_slot: 1,
     });
 
+    if (family.home_lat != null && family.home_lng != null) {
+      await admin.from("home_locations").insert({
+        family_id: family.id,
+        label: "Primary Home",
+        address: family.home_address,
+        lat: family.home_lat,
+        lng: family.home_lng,
+        radius_m: family.geofence_radius_m,
+        is_primary: true,
+      });
+    }
+
+    await admin.from("caregivers").insert({
+      family_id: family.id,
+      user_id: user.id,
+      display_name: body.display_name ?? "Parent",
+      role: "Parent",
+      phone_e164: body.phone_e164 ?? null,
+      alert_enabled: true,
+    });
+
     if (body.display_name || body.phone_e164) {
       await admin.from("profiles").update({
         display_name: body.display_name,

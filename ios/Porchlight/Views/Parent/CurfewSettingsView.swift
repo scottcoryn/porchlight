@@ -8,6 +8,9 @@ struct CurfewSettingsView: View {
     @State private var weekend = Date()
     @State private var tonight = Date()
     @State private var overrideOn = false
+    @State private var defaultHomeId: UUID?
+    @State private var showAddHome = false
+    @State private var showSleepover = false
 
     var body: some View {
         NavigationStack {
@@ -44,6 +47,30 @@ struct CurfewSettingsView: View {
                         }
                     }
                     .font(Theme.buttonFont)
+                }
+                Section("Default home") {
+                    Picker("Home", selection: $defaultHomeId) {
+                        Text("Primary Home").tag(Optional<UUID>.none)
+                        ForEach((model.activeFamily?.homeLocations ?? []).filter { !$0.isPrimary }) { home in
+                            Text(home.label).tag(Optional(home.id))
+                        }
+                    }
+                    Button("Save default home") {
+                        guard let teenId = selectedTeenId ?? teens.first?.id else { return }
+                        Task { await model.saveDefaultHome(teenId: teenId, homeId: defaultHomeId) }
+                    }
+                    .font(Theme.buttonFont)
+                    Button("+ Add Home") { showAddHome = true }
+                        .font(Theme.buttonFont)
+                    Button("Sleepover / Tonight's Address") { showSleepover = true }
+                        .font(Theme.buttonFont)
+                    if let teenId = selectedTeenId ?? teens.first?.id,
+                       let label = model.destination(for: teenId)?.label {
+                        Text("Tonight: \(label)")
+                            .font(Theme.captionFont)
+                            .foregroundStyle(Theme.textSecondary)
+                            .lineLimit(1)
+                    }
                 }
                 Section("Tonight only") {
                     Toggle("Override tonight", isOn: $overrideOn)
@@ -85,6 +112,12 @@ struct CurfewSettingsView: View {
                 selectedTeenId = newValue ?? teens.first?.id
                 load()
             }
+            .sheet(isPresented: $showAddHome) { AddHomeView() }
+            .sheet(isPresented: $showSleepover) {
+                if let teenId = selectedTeenId ?? teens.first?.id {
+                    SleepoverPinView(teenId: teenId)
+                }
+            }
         }
     }
 
@@ -103,6 +136,7 @@ struct CurfewSettingsView: View {
         let override = selectedTeen.flatMap { model.teenState(for: $0.id)?.overrideClock }
         overrideOn = override != nil
         tonight = date(from: override ?? selectedTeen?.weekendCurfew ?? "23:30")
+        defaultHomeId = selectedTeen?.defaultHomeLocationId
     }
 
     private func clock(_ date: Date) -> String {

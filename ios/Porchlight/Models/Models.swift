@@ -18,6 +18,7 @@ enum NightStatus: String, Codable {
     case escalating
     case acknowledged
     case arrivedLate = "arrived_late"
+    case leftAfterArrival = "left_after_arrival"
 
     var label: String {
         switch self {
@@ -30,6 +31,7 @@ enum NightStatus: String, Codable {
         case .escalating: return "Wake-up in progress"
         case .acknowledged: return "Parent acknowledged"
         case .arrivedLate: return "Arrived after curfew"
+        case .leftAfterArrival: return "Left home after arriving"
         }
     }
 
@@ -50,9 +52,24 @@ enum NightStatus: String, Codable {
             return "Home safe"
         case .graceHold, .nudgeSent:
             return "Heading home"
+        case .leftAfterArrival:
+            return "Left home!"
         default:
             return "Out tonight"
         }
+    }
+
+    var isArrivedHome: Bool {
+        self == .arrivedOnTime || self == .arrivedDuringGrace || self == .arrivedLate
+    }
+}
+
+enum TrackingMode: String, Codable, CaseIterable, Identifiable {
+    case alwaysOn = "always_on"
+    case curfewWindow = "curfew_window"
+    var id: String { rawValue }
+    var title: String {
+        self == .alwaysOn ? "Always on" : "Curfew window only"
     }
 }
 
@@ -79,6 +96,66 @@ struct TeenProfile: Identifiable, Codable, Equatable {
     var weeknightCurfew: String
     var weekendCurfew: String
     var onTimeStreak: Int
+    var defaultHomeLocationId: UUID?
+    var trackingMode: TrackingMode
+    var privacyWindowMinutes: Int
+    var alertOnLeaveAfterArrival: Bool
+
+    init(
+        id: UUID,
+        displayName: String,
+        weeknightCurfew: String,
+        weekendCurfew: String,
+        onTimeStreak: Int,
+        defaultHomeLocationId: UUID? = nil,
+        trackingMode: TrackingMode = .alwaysOn,
+        privacyWindowMinutes: Int = 30,
+        alertOnLeaveAfterArrival: Bool = true
+    ) {
+        self.id = id
+        self.displayName = displayName
+        self.weeknightCurfew = weeknightCurfew
+        self.weekendCurfew = weekendCurfew
+        self.onTimeStreak = onTimeStreak
+        self.defaultHomeLocationId = defaultHomeLocationId
+        self.trackingMode = trackingMode
+        self.privacyWindowMinutes = privacyWindowMinutes
+        self.alertOnLeaveAfterArrival = alertOnLeaveAfterArrival
+    }
+}
+
+struct HomeLocation: Identifiable, Codable, Equatable {
+    var id: UUID
+    var label: String
+    var address: String
+    var coordinate: Coordinate
+    var radiusM: Double
+    var isPrimary: Bool
+}
+
+struct Caregiver: Identifiable, Codable, Equatable {
+    var id: UUID
+    var displayName: String
+    var role: String
+    var phoneE164: String?
+    var alertEnabled: Bool
+}
+
+struct TeenCaregiverRoute: Identifiable, Codable, Equatable {
+    var id: UUID
+    var teenId: UUID
+    var homeLocationId: UUID?
+    var parent1CaregiverId: UUID?
+    var parent2CaregiverId: UUID?
+}
+
+struct ResolvedDestination: Equatable {
+    var homeLocationId: UUID?
+    var label: String
+    var address: String
+    var coordinate: Coordinate
+    var radiusM: Double
+    var source: String
 }
 
 struct FamilySnapshot: Codable, Equatable {
@@ -93,6 +170,41 @@ struct FamilySnapshot: Codable, Equatable {
     var twilioAlertNumber: String
     var members: [FamilyMember]
     var teens: [TeenProfile]
+    var homeLocations: [HomeLocation]
+    var caregivers: [Caregiver]
+    var caregiverRoutes: [TeenCaregiverRoute]
+
+    init(
+        id: UUID,
+        name: String,
+        homeAddress: String,
+        home: Coordinate,
+        geofenceRadiusM: Double,
+        graceMinutes: Int,
+        timezone: String,
+        inviteCode: String,
+        twilioAlertNumber: String,
+        members: [FamilyMember],
+        teens: [TeenProfile],
+        homeLocations: [HomeLocation] = [],
+        caregivers: [Caregiver] = [],
+        caregiverRoutes: [TeenCaregiverRoute] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.homeAddress = homeAddress
+        self.home = home
+        self.geofenceRadiusM = geofenceRadiusM
+        self.graceMinutes = graceMinutes
+        self.timezone = timezone
+        self.inviteCode = inviteCode
+        self.twilioAlertNumber = twilioAlertNumber
+        self.members = members
+        self.teens = teens
+        self.homeLocations = homeLocations
+        self.caregivers = caregivers
+        self.caregiverRoutes = caregiverRoutes
+    }
 }
 
 struct HeartbeatSample: Codable, Equatable {
@@ -121,6 +233,58 @@ struct NightRecord: Codable, Equatable {
     var parent1CallAt: Date?
     var parent2CallAt: Date?
     var acknowledgedAt: Date?
+    var leftAfterArrivalAt: Date?
+    var overrideDestinationLabel: String?
+    var overrideDestinationAddress: String?
+    var overrideCoordinate: Coordinate?
+    var overrideRadiusM: Double?
+    var overrideExpiresAt: Date?
+
+    init(
+        nightDate: String,
+        teenId: UUID,
+        status: NightStatus,
+        arrivedAt: Date?,
+        quietArrival: Bool,
+        effectiveCurfew: Date,
+        nudgeSentAt: Date?,
+        offlineWarningSentAt: Date?,
+        graceStartedAt: Date?,
+        extensionMinutes: Int,
+        escalationStartedAt: Date?,
+        pushSentAt: Date?,
+        parent1CallAt: Date?,
+        parent2CallAt: Date?,
+        acknowledgedAt: Date?,
+        leftAfterArrivalAt: Date? = nil,
+        overrideDestinationLabel: String? = nil,
+        overrideDestinationAddress: String? = nil,
+        overrideCoordinate: Coordinate? = nil,
+        overrideRadiusM: Double? = nil,
+        overrideExpiresAt: Date? = nil
+    ) {
+        self.nightDate = nightDate
+        self.teenId = teenId
+        self.status = status
+        self.arrivedAt = arrivedAt
+        self.quietArrival = quietArrival
+        self.effectiveCurfew = effectiveCurfew
+        self.nudgeSentAt = nudgeSentAt
+        self.offlineWarningSentAt = offlineWarningSentAt
+        self.graceStartedAt = graceStartedAt
+        self.extensionMinutes = extensionMinutes
+        self.escalationStartedAt = escalationStartedAt
+        self.pushSentAt = pushSentAt
+        self.parent1CallAt = parent1CallAt
+        self.parent2CallAt = parent2CallAt
+        self.acknowledgedAt = acknowledgedAt
+        self.leftAfterArrivalAt = leftAfterArrivalAt
+        self.overrideDestinationLabel = overrideDestinationLabel
+        self.overrideDestinationAddress = overrideDestinationAddress
+        self.overrideCoordinate = overrideCoordinate
+        self.overrideRadiusM = overrideRadiusM
+        self.overrideExpiresAt = overrideExpiresAt
+    }
 }
 
 struct ExtensionRequest: Identifiable, Codable, Equatable {
@@ -173,7 +337,7 @@ struct SleepHeroSummary: Equatable {
 
         let onTime = rows.filter { $0.status == .arrivedOnTime || $0.status == .arrivedDuringGrace }
         let alerted = rows.filter {
-            $0.status == .arrivedLate || $0.status == .missed || $0.status == .escalating || $0.status == .acknowledged
+            $0.status == .arrivedLate || $0.status == .missed || $0.status == .escalating || $0.status == .acknowledged || $0.status == .leftAfterArrival
         }
         let stillOut = rows.filter { $0.arrivedAt == nil && !alerted.contains($0) }
 
@@ -246,6 +410,9 @@ enum DemoScenario: String, CaseIterable, Identifiable {
     case graceBuffer
     case missedCurfew
     case lowBattery
+    case momsHouse
+    case sleepoverPin
+    case leftAfterArriving
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -255,6 +422,9 @@ enum DemoScenario: String, CaseIterable, Identifiable {
         case .graceBuffer: return "Heading-home grace"
         case .missedCurfew: return "Missed curfew"
         case .lowBattery: return "Low battery warning"
+        case .momsHouse: return "Jayce at Mom's House"
+        case .sleepoverPin: return "Sleepover pin tonight"
+        case .leftAfterArriving: return "Simulate Left After Arriving"
         }
     }
 }

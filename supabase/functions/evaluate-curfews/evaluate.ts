@@ -1,20 +1,49 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { evaluateNight } from "../_shared/curfew.ts";
+import {
+  resolveActiveDestination,
+  type DestinationOverride,
+  type HomeLocationRecord,
+} from "../_shared/destination.ts";
 import { haversineMeters } from "../_shared/geo.ts";
 import { parentIds, pushToUsers } from "../_shared/notify.ts";
+import {
+  resolveCaregiverRoute,
+  type CaregiverRecord,
+  type CaregiverRouteRecord,
+} from "../_shared/routing.ts";
 import { nightDateFor } from "../_shared/time.ts";
 import { placeVoiceCall } from "../_shared/twilio.ts";
-import type { ParentCallOutcome, TeenNightSnapshot } from "../_shared/types.ts";
+import type { NightStatus, ParentCallOutcome, TeenNightSnapshot } from "../_shared/types.ts";
 
 function clock(value: string): string {
   return value.slice(0, 5);
+}
+
+function mapHome(row: Record<string, unknown>): HomeLocationRecord {
+  return {
+    id: String(row.id),
+    label: String(row.label ?? "Home"),
+    address: (row.address as string | null) ?? null,
+    lat: Number(row.lat),
+    lng: Number(row.lng),
+    radiusM: Number(row.radius_m ?? 150),
+    isPrimary: Boolean(row.is_primary),
+  };
 }
 
 export async function loadSnapshot(
   admin: SupabaseClient,
   teenId: string,
   now: Date,
-): Promise<{ snapshot: TeenNightSnapshot; familyId: string; nightId: string | null; teenName: string } | null> {
+): Promise<{
+  snapshot: TeenNightSnapshot;
+  familyId: string;
+  nightId: string | null;
+  teenName: string;
+  destinationLabel: string;
+  route: ReturnType<typeof resolveCaregiverRoute>;
+} | null> {
   const { data: teen } = await admin.from("teens").select("*").eq("user_id", teenId).maybeSingle();
   if (!teen) return null;
   const { data: family } = await admin.from("families").select("*").eq("id", teen.family_id).single();
@@ -48,6 +77,95 @@ export async function loadSnapshot(
     ? await admin.from("escalations").select("*").eq("night_id", night.id).maybeSingle()
     : { data: null };
 
+  const { data: homeRows } = await admin
+    .from("home_locations")
+    .select("*")
+    .eq("family_id", family.id);
+  const homes = (homeRows ?? []).map((row) => mapHome(row as Record<string, unknown>));
+  const primaryHome = homes.find((home) => home.isPrimary) ?? {
+    id: family.id,
+    label: "Primary Home",
+    address: family.home_address ?? null,
+    lat: family.home_lat,
+    lng: family.home_lng,
+    radiusM: family.geofence_radius_m,
+    isPrimary: true,
+  };
+  const defaultHome = teen.default_home_location_id
+    ? homes.find((home) => home.id === teen.default_home_location_id) ?? null
+    : null;
+  const destinationOverride: DestinationOverride | null = night
+    ? {
+      label: night.override_destination_label ?? null,
+      address: night.override_destination_address ?? null,
+      lat: night.override_lat ?? null,
+      lng: night.override_lng ?? null,
+      radiusM: night.override_radius_m ?? null,
+      expiresAt: night.override_expires_at ? new Date(night.override_expires_at) : null,
+    }
+    : null;
+  const destination = resolveActiveDestination({
+    now,
+    override: destinationOverride,
+    defaultHome,
+    primaryHome,
+  });
+
+  const { data: caregiverRows } = await admin
+    .from("caregivers")
+    .select("*")
+    .eq("family_id", family.id);
+  const caregivers: CaregiverRecord[] = (caregiverRows ?? []).map((row) => ({
+    id: row.id,
+    userId: row.user_id ?? null,
+    displayName: row.display_name,
+    role: row.role,
+    phoneE164: row.phone_e164 ?? null,
+    alertEnabled: row.alert_enabled !== false,
+  }));
+  const { data: routeRows } = await admin
+    .from("teen_caregiver_routes")
+    .select("*")
+    .eq("teen_id", teenId);
+  const routes: CaregiverRouteRecord[] = (routeRows ?? []).map((row) => ({
+    teenId: row.teen_id,
+    homeLocationId: row.home_location_id ?? null,
+    parent1CaregiverId: row.parent1_caregiver_id ?? null,
+    parent2CaregiverId: row.parent2_caregiver_id ?? null,
+  }));
+  const parents = await parentIds(admin, family.id);
+  const householdParent1 = caregivers.find((c) => c.userId && c.userId === parents.find((p) => p.parent_slot === 1)?.user_id) ??
+    (parents.find((p) => p.parent_slot === 1)
+      ? {
+        id: parents.find((p) => p.parent_slot === 1)!.user_id,
+        userId: parents.find((p) => p.parent_slot === 1)!.user_id,
+        displayName: "Parent 1",
+        role: "Parent",
+        phoneE164: parents.find((p) => p.parent_slot === 1)!.phone_e164,
+        alertEnabled: true,
+      }
+      : null);
+  const householdParent2 = caregivers.find((c) => c.userId && c.userId === parents.find((p) => p.parent_slot === 2)?.user_id) ??
+    (parents.find((p) => p.parent_slot === 2)
+      ? {
+        id: parents.find((p) => p.parent_slot === 2)!.user_id,
+        userId: parents.find((p) => p.parent_slot === 2)!.user_id,
+        displayName: "Parent 2",
+        role: "Parent",
+        phoneE164: parents.find((p) => p.parent_slot === 2)!.phone_e164,
+        alertEnabled: true,
+      }
+      : null);
+  const route = resolveCaregiverRoute({
+    teenId,
+    homeLocationId: destination.homeLocationId,
+    routes,
+    caregivers,
+    householdParent1,
+    householdParent2,
+  });
+
+  const priorStatus = (night?.status ?? null) as NightStatus | null;
   const snapshot: TeenNightSnapshot = {
     now,
     timezone: family.timezone,
@@ -58,9 +176,9 @@ export async function loadSnapshot(
       : null,
     extensionMinutes: night?.extension_minutes ?? 0,
     home: {
-      lat: family.home_lat,
-      lng: family.home_lng,
-      radiusM: family.geofence_radius_m,
+      lat: destination.lat,
+      lng: destination.lng,
+      radiusM: destination.radiusM,
     },
     graceMinutes: family.grace_minutes,
     location: heartbeat?.lat != null && heartbeat?.lng != null
@@ -93,6 +211,13 @@ export async function loadSnapshot(
       parent1CallOutcome: (escalation?.parent1_call_outcome ?? null) as ParentCallOutcome,
       parent2CallOutcome: (escalation?.parent2_call_outcome ?? null) as ParentCallOutcome,
     },
+    alertOnLeaveAfterArrival: teen.alert_on_leave_after_arrival !== false,
+    leftAfterArrivalAt: night?.left_after_arrival_at ? new Date(night.left_after_arrival_at) : null,
+    priorArrivedStatus: priorStatus === "arrived_on_time" ||
+        priorStatus === "arrived_during_grace" ||
+        priorStatus === "arrived_late"
+      ? priorStatus
+      : null,
   };
 
   return {
@@ -100,6 +225,8 @@ export async function loadSnapshot(
     familyId: family.id,
     nightId: night?.id ?? null,
     teenName: profile?.display_name || "Your teen",
+    destinationLabel: destination.label,
+    route,
   };
 }
 
@@ -138,8 +265,12 @@ export async function evaluateAndPersist(
     loaded.nightId,
   );
 
+  const routedPushIds = [loaded.route.parent1?.userId, loaded.route.parent2?.userId]
+    .filter((id): id is string => Boolean(id));
   const parents = await parentIds(admin, loaded.familyId);
-  const parentUserIds = parents.map((p) => p.user_id);
+  const parentUserIds = routedPushIds.length > 0
+    ? routedPushIds
+    : parents.map((p) => p.user_id);
 
   for (const action of evaluation.actions) {
     if (action.type === "send_teen_nudge") {
@@ -196,20 +327,38 @@ export async function evaluateAndPersist(
       }).eq("id", nightId);
     }
 
-    if (action.type === "start_escalation_push") {
-      await admin.from("nights").update({ status: "escalating" }).eq("id", nightId);
+    if (action.type === "start_escalation_push" || action.type === "start_leave_after_arrival") {
+      const leave = action.type === "start_leave_after_arrival";
+      await admin.from("nights").update(
+        leave
+          ? {
+            status: "left_after_arrival",
+            left_after_arrival_at: now.toISOString(),
+          }
+          : { status: "escalating" },
+      ).eq("id", nightId);
       await admin.from("escalations").upsert({
         night_id: nightId,
         started_at: now.toISOString(),
         push_sent_at: now.toISOString(),
       });
+      if (leave) {
+        await admin.from("alert_events").insert({
+          night_id: nightId,
+          teen_id: teenId,
+          event_type: "left_after_arrival",
+          detail: action.reason,
+        });
+      }
       const distance = evaluation.distanceM != null
-        ? `${(evaluation.distanceM / 1609.344).toFixed(1)} miles from home`
+        ? `${(evaluation.distanceM / 1609.344).toFixed(1)} miles from ${loaded.destinationLabel}`
         : "location unknown";
       await pushToUsers(admin, parentUserIds, {
-        title: `${loaded.teenName} missed curfew`,
+        title: leave
+          ? `${loaded.teenName} left home after arriving`
+          : `${loaded.teenName} missed curfew`,
         body: `Last known: ${distance}. Tap I'm Awake to acknowledge.`,
-        category: "CURFEW_MISSED",
+        category: leave ? "LEFT_AFTER_ARRIVAL" : "CURFEW_MISSED",
         interruptionLevel: "time-sensitive",
         data: { night_id: nightId },
       });
@@ -217,11 +366,13 @@ export async function evaluateAndPersist(
 
     if (action.type === "call_parent1" || action.type === "call_parent2") {
       const slot = action.type === "call_parent1" ? 1 : 2;
+      const caregiver = slot === 1 ? loaded.route.parent1 : loaded.route.parent2;
       const parent = parents.find((p) => p.parent_slot === slot) ?? parents[slot - 1];
+      const phone = caregiver?.phoneE164 ?? parent?.phone_e164 ?? null;
       let sid: string | null = null;
-      if (parent?.phone_e164) {
+      if (phone) {
         sid = await placeVoiceCall({
-          to: parent.phone_e164,
+          to: phone,
           nightId,
           parentSlot: slot,
         });
@@ -250,6 +401,9 @@ export async function evaluateAndPersist(
   return {
     ...evaluation,
     nightId,
+    destinationLabel: loaded.destinationLabel,
+    parent1: loaded.route.parent1?.displayName ?? null,
+    parent2: loaded.route.parent2?.displayName ?? null,
     distanceMiles: evaluation.distanceM != null
       ? Number((evaluation.distanceM / 1609.344).toFixed(2))
       : null,

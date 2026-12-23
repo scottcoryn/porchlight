@@ -13,6 +13,11 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
     private let manager = CLLocationManager()
     private var home: Coordinate?
     private var radius: Double = 150
+    private var trackingMode: TrackingMode = .alwaysOn
+    private var privacyWindowMinutes = 30
+    private var curfewAt: Date?
+    private var arrivedAt: Date?
+    private var alertOnLeaveAfterArrival = true
     var onHeartbeat: ((HeartbeatSample) -> Void)?
 
     override init() {
@@ -30,15 +35,75 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
     }
 
     func startMonitoring(home: Coordinate, radius: Double) {
+        startMonitoring(
+            home: home,
+            radius: radius,
+            trackingMode: trackingMode,
+            privacyWindowMinutes: privacyWindowMinutes,
+            curfewAt: curfewAt,
+            arrivedAt: arrivedAt,
+            alertOnLeaveAfterArrival: alertOnLeaveAfterArrival
+        )
+    }
+
+    func startMonitoring(
+        home: Coordinate,
+        radius: Double,
+        trackingMode: TrackingMode,
+        privacyWindowMinutes: Int,
+        curfewAt: Date?,
+        arrivedAt: Date?,
+        alertOnLeaveAfterArrival: Bool
+    ) {
         self.home = home
         self.radius = radius
-        manager.startMonitoringSignificantLocationChanges()
-        manager.startUpdatingHeading()
+        self.trackingMode = trackingMode
+        self.privacyWindowMinutes = privacyWindowMinutes
+        self.curfewAt = curfewAt
+        self.arrivedAt = arrivedAt
+        self.alertOnLeaveAfterArrival = alertOnLeaveAfterArrival
+        applyTrackingPolicy()
+    }
+
+    func updateArrival(_ arrivedAt: Date?) {
+        self.arrivedAt = arrivedAt
+        applyTrackingPolicy()
+    }
+
+    private func applyTrackingPolicy() {
+        guard let home else { return }
+        let teen = TeenProfile(
+            id: UUID(),
+            displayName: "Teen",
+            weeknightCurfew: "22:00",
+            weekendCurfew: "23:30",
+            onTimeStreak: 0,
+            trackingMode: trackingMode,
+            privacyWindowMinutes: privacyWindowMinutes,
+            alertOnLeaveAfterArrival: alertOnLeaveAfterArrival
+        )
+        let shouldMonitor = DestinationResolver.shouldMonitorLocation(
+            teen: teen,
+            now: Date(),
+            curfewAt: curfewAt ?? Date.distantFuture,
+            arrivedAt: arrivedAt
+        )
+        manager.stopMonitoringSignificantLocationChanges()
+        manager.stopUpdatingHeading()
+        for region in manager.monitoredRegions {
+            manager.stopMonitoring(for: region)
+        }
         let region = CLCircularRegion(center: home.clLocation, radius: radius, identifier: "porchlight.home")
         region.notifyOnEntry = true
         region.notifyOnExit = true
-        manager.startMonitoring(for: region)
-        manager.requestLocation()
+        if shouldMonitor {
+            manager.startMonitoringSignificantLocationChanges()
+            manager.startUpdatingHeading()
+            manager.startMonitoring(for: region)
+            manager.requestLocation()
+        } else if arrivedAt != nil && alertOnLeaveAfterArrival {
+            manager.startMonitoring(for: region)
+        }
     }
 
     func stopMonitoring() {

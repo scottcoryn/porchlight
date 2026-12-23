@@ -16,6 +16,12 @@ export const WED_2205_PT = new Date("2026-12-24T06:05:00.000Z");
 export const WED_2210_PT = new Date("2026-12-24T06:10:00.000Z");
 /** Wednesday 23 Dec 2026, 21:20 America/Los_Angeles. */
 export const WED_2120_PT = new Date("2026-12-24T05:20:00.000Z");
+/** Wednesday 23 Dec 2026, 21:55 America/Los_Angeles. */
+export const WED_2155_PT = new Date("2026-12-24T05:55:00.000Z");
+/** Wednesday 23 Dec 2026, 22:25 America/Los_Angeles. */
+export const WED_2225_PT = new Date("2026-12-24T06:25:00.000Z");
+/** Thursday 24 Dec 2026, 01:30 America/Los_Angeles. */
+export const THU_0130_PT = new Date("2026-12-24T09:30:00.000Z");
 
 export function emptyEscalation(): EscalationState {
   return {

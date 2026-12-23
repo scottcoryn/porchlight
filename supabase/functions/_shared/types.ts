@@ -7,7 +7,8 @@ export type NightStatus =
   | "missed"
   | "escalating"
   | "acknowledged"
-  | "arrived_late";
+  | "arrived_late"
+  | "left_after_arrival";
 
 export type EscalationStep =
   | "none"
@@ -35,7 +36,8 @@ export type CurfewActionType =
   | "call_parent1"
   | "call_parent2"
   | "log_late_arrival"
-  | "stop_escalation";
+  | "stop_escalation"
+  | "start_leave_after_arrival";
 
 export interface GeoPoint {
   lat: number;
@@ -77,6 +79,9 @@ export interface TeenNightSnapshot {
   offlineWarningSentAt: Date | null;
   graceStartedAt: Date | null;
   escalation: EscalationState;
+  alertOnLeaveAfterArrival?: boolean;
+  leftAfterArrivalAt?: Date | null;
+  priorArrivedStatus?: NightStatus | null;
 }
 
 export interface CurfewAction {

@@ -22,6 +22,7 @@ final class AppModel: ObservableObject {
     let location = LocationService()
     let notifications = NotificationService()
     let store = StoreKitManager()
+    let liveActivity = LiveActivityManager()
 
     init() {
         demoMode = UserDefaults.standard.object(forKey: "porchlight.demoMode") as? Bool ?? true
@@ -71,17 +72,28 @@ final class AppModel: ObservableObject {
         demoMode ? demo.teenStates[teenId] : liveStates[teenId]
     }
 
+    func destination(for teenId: UUID) -> ResolvedDestination? {
+        guard let family = activeFamily,
+              let teen = family.teens.first(where: { $0.id == teenId }) else { return nil }
+        let now = demoMode ? demo.now : Date()
+        return DestinationResolver.resolve(
+            now: now,
+            teen: teen,
+            family: family,
+            night: teenState(for: teenId)?.night
+        )
+    }
+
     func isTeenHome(_ teenId: UUID) -> Bool {
         if demoMode { return demo.isHome(teenId) }
-        guard let family, let state = liveStates[teenId] else { return false }
-        return CurfewEngine.isHome(sample: state.heartbeat, home: family.home, radius: family.geofenceRadiusM)
+        guard let state = liveStates[teenId], let destination = destination(for: teenId) else { return false }
+        return CurfewEngine.isHome(sample: state.heartbeat, home: destination.coordinate, radius: destination.radiusM)
     }
 
     func teenDistanceMeters(_ teenId: UUID) -> Double? {
-        let home = activeFamily?.home
         let coordinate = teenState(for: teenId)?.heartbeat.coordinate
-        guard let home, let coordinate else { return nil }
-        return CurfewEngine.distanceMeters(from: coordinate, to: home)
+        guard let destination = destination(for: teenId), let coordinate else { return nil }
+        return CurfewEngine.distanceMeters(from: coordinate, to: destination.coordinate)
     }
 
     func sleepRows() -> [SleepReportRow] {
@@ -196,6 +208,9 @@ final class AppModel: ObservableObject {
             let families = try await APIClient.shared.restGet("families?id=eq.\(familyId)&select=*") as? [[String: Any]] ?? []
             guard let row = families.first else { return }
             let teens = try await loadTeens(familyId: familyId)
+            let homes = try await loadHomes(familyId: familyId)
+            let caregivers = try await loadCaregivers(familyId: familyId)
+            let routes = try await loadRoutes(teenIds: teens.map(\.id))
             family = FamilySnapshot(
                 id: UUID(uuidString: familyId) ?? UUID(),
                 name: row["name"] as? String ?? "Our family",
@@ -207,15 +222,29 @@ final class AppModel: ObservableObject {
                 inviteCode: row["invite_code"] as? String ?? "",
                 twilioAlertNumber: row["twilio_alert_number"] as? String ?? AppConfig.twilioAlertNumber,
                 members: [],
-                teens: teens
+                teens: teens,
+                homeLocations: homes,
+                caregivers: caregivers,
+                caregiverRoutes: routes
             )
             if selectedTeenId == nil {
                 selectedTeenId = teens.first?.id
             }
             try await loadLiveNightStates(familyId: familyId, teens: teens, timezone: family?.timezone ?? TimeZone.current.identifier)
-            if role == .teen, let family {
-                location.startMonitoring(home: family.home, radius: family.geofenceRadiusM)
+            if role == .teen, let family, let teen = teens.first {
+                let night = liveStates[teen.id]?.night
+                let destination = DestinationResolver.resolve(now: Date(), teen: teen, family: family, night: night)
+                location.startMonitoring(
+                    home: destination.coordinate,
+                    radius: destination.radiusM,
+                    trackingMode: teen.trackingMode,
+                    privacyWindowMinutes: teen.privacyWindowMinutes,
+                    curfewAt: night?.effectiveCurfew,
+                    arrivedAt: night?.arrivedAt,
+                    alertOnLeaveAfterArrival: teen.alertOnLeaveAfterArrival
+                )
             }
+            await refreshLiveActivity()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -322,6 +351,240 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func saveTeenSafety(teenId: UUID, trackingMode: TrackingMode, privacyWindowMinutes: Int, alertOnLeaveAfterArrival: Bool) async {
+        if demoMode {
+            demo.updateTeenSafety(
+                teenId: teenId,
+                trackingMode: trackingMode,
+                privacyWindowMinutes: privacyWindowMinutes,
+                alertOnLeaveAfterArrival: alertOnLeaveAfterArrival
+            )
+            family = demo.family
+            return
+        }
+        do {
+            try await APIClient.shared.restPatch(
+                "teens?user_id=eq.\(teenId.uuidString)",
+                body: [
+                    "tracking_mode": trackingMode.rawValue,
+                    "privacy_window_minutes": privacyWindowMinutes,
+                    "alert_on_leave_after_arrival": alertOnLeaveAfterArrival
+                ]
+            )
+            await refreshFamily()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func saveDefaultHome(teenId: UUID, homeId: UUID?) async {
+        if demoMode {
+            demo.setDefaultHome(teenId: teenId, homeId: homeId)
+            family = demo.family
+            return
+        }
+        do {
+            var body: [String: Any] = [:]
+            if let homeId {
+                body["default_home_location_id"] = homeId.uuidString
+            } else {
+                body["default_home_location_id"] = NSNull()
+            }
+            try await APIClient.shared.restPatch(
+                "teens?user_id=eq.\(teenId.uuidString)",
+                body: body
+            )
+            await refreshFamily()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func addHome(label: String, address: String, coordinate: Coordinate) async {
+        if demoMode {
+            demo.addHome(label: label, address: address, coordinate: coordinate)
+            family = demo.family
+            return
+        }
+        guard let familyId = family?.id.uuidString else { return }
+        do {
+            try await APIClient.shared.restUpsert(
+                "home_locations",
+                body: [
+                    "family_id": familyId,
+                    "label": label,
+                    "address": address,
+                    "lat": coordinate.lat,
+                    "lng": coordinate.lng,
+                    "radius_m": 150,
+                    "is_primary": false
+                ]
+            )
+            await refreshFamily()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func saveSleepover(teenId: UUID, label: String, address: String, coordinate: Coordinate) async {
+        if demoMode {
+            demo.setSleepover(teenId: teenId, label: label, address: address, coordinate: coordinate)
+            family = demo.family
+            await refreshLiveActivity()
+            return
+        }
+        guard let family else { return }
+        let nightDate = CurfewEngine.nightDate(now: Date(), timeZone: TimeZone(identifier: family.timezone) ?? .current)
+        let expires = Calendar.current.date(byAdding: .hour, value: 8, to: Date()) ?? Date()
+        do {
+            if let nightId = liveStates[teenId]?.nightId {
+                try await APIClient.shared.restPatch(
+                    "nights?id=eq.\(nightId.uuidString)",
+                    body: [
+                        "override_destination_label": label,
+                        "override_destination_address": address,
+                        "override_lat": coordinate.lat,
+                        "override_lng": coordinate.lng,
+                        "override_radius_m": 150,
+                        "override_expires_at": ISO8601DateFormatter().string(from: expires)
+                    ]
+                )
+            } else {
+                try await APIClient.shared.restUpsert(
+                    "nights",
+                    body: [
+                        "teen_id": teenId.uuidString,
+                        "family_id": family.id.uuidString,
+                        "night_date": nightDate,
+                        "effective_curfew_at": ISO8601DateFormatter().string(from: Date()),
+                        "override_destination_label": label,
+                        "override_destination_address": address,
+                        "override_lat": coordinate.lat,
+                        "override_lng": coordinate.lng,
+                        "override_radius_m": 150,
+                        "override_expires_at": ISO8601DateFormatter().string(from: expires)
+                    ]
+                )
+            }
+            await refreshFamily()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func saveCaregiverRoute(teenId: UUID, homeLocationId: UUID?, parent1: UUID?, parent2: UUID?) async {
+        if demoMode {
+            demo.updateRoute(teenId: teenId, homeLocationId: homeLocationId, parent1: parent1, parent2: parent2)
+            family = demo.family
+            return
+        }
+        do {
+            var body: [String: Any] = [
+                "teen_id": teenId.uuidString,
+                "parent1_caregiver_id": parent1?.uuidString as Any? ?? NSNull(),
+                "parent2_caregiver_id": parent2?.uuidString as Any? ?? NSNull()
+            ]
+            if let homeLocationId {
+                body["home_location_id"] = homeLocationId.uuidString
+            } else {
+                body["home_location_id"] = NSNull()
+            }
+            try await APIClient.shared.restUpsert("teen_caregiver_routes", body: body)
+            await refreshFamily()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func startLiveActivity() async {
+        guard let teen = parentTeens.first(where: { $0.id == activeSelectedTeenId }) ?? parentTeens.first else { return }
+        let state = teenState(for: teen.id)
+        let destination = destination(for: teen.id)
+        let now = demoMode ? demo.now : Date()
+        liveActivity.start(
+            familyName: activeFamily?.name ?? "Porchlight",
+            teenName: teen.displayName,
+            curfewClock: state.map { DemoStore.timeString($0.night.effectiveCurfew) } ?? "—",
+            countdown: state.map { CurfewEngine.countdownText(until: $0.night.effectiveCurfew, now: now) } ?? "—",
+            homeLabel: destination?.label ?? "Home",
+            status: liveActivityStatus(for: teen.id)
+        )
+    }
+
+    func refreshLiveActivity() async {
+        liveActivity.refreshState()
+        guard liveActivity.isActive,
+              let teen = parentTeens.first(where: { $0.id == activeSelectedTeenId }) ?? parentTeens.first else { return }
+        let state = teenState(for: teen.id)
+        let destination = destination(for: teen.id)
+        let now = demoMode ? demo.now : Date()
+        await liveActivity.update(
+            teenName: teen.displayName,
+            curfewClock: state.map { DemoStore.timeString($0.night.effectiveCurfew) } ?? "—",
+            countdown: state.map { CurfewEngine.countdownText(until: $0.night.effectiveCurfew, now: now) } ?? "—",
+            homeLabel: destination?.label ?? "Home",
+            status: liveActivityStatus(for: teen.id)
+        )
+    }
+
+    func endLiveActivity() async {
+        await liveActivity.end()
+    }
+
+    private func liveActivityStatus(for teenId: UUID) -> String {
+        let status = teenState(for: teenId)?.night.status ?? .pending
+        if status == .leftAfterArrival { return "Left home!" }
+        if isTeenHome(teenId) || status.isArrivedHome { return "Home safe" }
+        if status == .nudgeSent || status == .graceHold { return "Head home" }
+        return "Out tonight"
+    }
+
+    private func loadHomes(familyId: String) async throws -> [HomeLocation] {
+        let rows = try await APIClient.shared.restGet("home_locations?family_id=eq.\(familyId)&select=*") as? [[String: Any]] ?? []
+        return rows.compactMap { row in
+            guard let id = row["id"] as? String, let uuid = UUID(uuidString: id) else { return nil }
+            return HomeLocation(
+                id: uuid,
+                label: row["label"] as? String ?? "Home",
+                address: row["address"] as? String ?? "",
+                coordinate: Coordinate(lat: Self.doubleValue(row["lat"]), lng: Self.doubleValue(row["lng"])),
+                radiusM: Self.doubleValue(row["radius_m"], fallback: 150),
+                isPrimary: row["is_primary"] as? Bool ?? false
+            )
+        }
+    }
+
+    private func loadCaregivers(familyId: String) async throws -> [Caregiver] {
+        let rows = try await APIClient.shared.restGet("caregivers?family_id=eq.\(familyId)&select=*") as? [[String: Any]] ?? []
+        return rows.compactMap { row in
+            guard let id = row["id"] as? String, let uuid = UUID(uuidString: id) else { return nil }
+            return Caregiver(
+                id: uuid,
+                displayName: row["display_name"] as? String ?? "Caregiver",
+                role: row["role"] as? String ?? "Caregiver",
+                phoneE164: row["phone_e164"] as? String,
+                alertEnabled: row["alert_enabled"] as? Bool ?? true
+            )
+        }
+    }
+
+    private func loadRoutes(teenIds: [UUID]) async throws -> [TeenCaregiverRoute] {
+        guard !teenIds.isEmpty else { return [] }
+        let list = teenIds.map(\.uuidString).joined(separator: ",")
+        let rows = try await APIClient.shared.restGet("teen_caregiver_routes?teen_id=in.(\(list))&select=*") as? [[String: Any]] ?? []
+        return rows.compactMap { row in
+            guard let id = row["id"] as? String, let uuid = UUID(uuidString: id),
+                  let teen = row["teen_id"] as? String, let teenId = UUID(uuidString: teen) else { return nil }
+            return TeenCaregiverRoute(
+                id: uuid,
+                teenId: teenId,
+                homeLocationId: (row["home_location_id"] as? String).flatMap(UUID.init(uuidString:)),
+                parent1CaregiverId: (row["parent1_caregiver_id"] as? String).flatMap(UUID.init(uuidString:)),
+                parent2CaregiverId: (row["parent2_caregiver_id"] as? String).flatMap(UUID.init(uuidString:))
+            )
+        }
+    }
+
     private func loadTeens(familyId: String) async throws -> [TeenProfile] {
         let rows = try await APIClient.shared.restGet("teens?family_id=eq.\(familyId)&select=*") as? [[String: Any]] ?? []
         let ids = rows.compactMap { $0["user_id"] as? String }
@@ -341,7 +604,11 @@ final class AppModel: ObservableObject {
                 displayName: names[id] ?? "Teen",
                 weeknightCurfew: Self.clockValue(row["weeknight_curfew"], fallback: "22:00"),
                 weekendCurfew: Self.clockValue(row["weekend_curfew"], fallback: "23:30"),
-                onTimeStreak: row["on_time_streak"] as? Int ?? 0
+                onTimeStreak: row["on_time_streak"] as? Int ?? 0,
+                defaultHomeLocationId: (row["default_home_location_id"] as? String).flatMap(UUID.init(uuidString:)),
+                trackingMode: TrackingMode(rawValue: row["tracking_mode"] as? String ?? "always_on") ?? .alwaysOn,
+                privacyWindowMinutes: row["privacy_window_minutes"] as? Int ?? 30,
+                alertOnLeaveAfterArrival: row["alert_on_leave_after_arrival"] as? Bool ?? true
             )
         }
     }
@@ -409,7 +676,18 @@ final class AppModel: ObservableObject {
             pushSentAt: nil,
             parent1CallAt: nil,
             parent2CallAt: nil,
-            acknowledgedAt: nil
+            acknowledgedAt: nil,
+            leftAfterArrivalAt: isoDate(row?["left_after_arrival_at"] as? String),
+            overrideDestinationLabel: row?["override_destination_label"] as? String,
+            overrideDestinationAddress: row?["override_destination_address"] as? String,
+            overrideCoordinate: {
+                let lat = optionalDouble(row?["override_lat"])
+                let lng = optionalDouble(row?["override_lng"])
+                guard let lat, let lng else { return nil }
+                return Coordinate(lat: lat, lng: lng)
+            }(),
+            overrideRadiusM: optionalDouble(row?["override_radius_m"]),
+            overrideExpiresAt: isoDate(row?["override_expires_at"] as? String)
         )
     }
 

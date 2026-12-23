@@ -294,7 +294,7 @@ struct SleepReportView: View {
             return Color(hex: 0x4CD4A0)
         case .graceHold, .nudgeSent:
             return Color(hex: 0xFFB84D)
-        case .missed, .escalating, .arrivedLate:
+        case .missed, .escalating, .arrivedLate, .leftAfterArrival:
             return Color(hex: 0xFF6B74)
         default:
             return Theme.textSecondary
@@ -309,6 +309,7 @@ struct TonightParentView: View {
     @State private var showAddTeen = false
     @State private var showDemo = false
     @State private var showBypass = false
+    @State private var detailTeenId: UUID?
 
     var body: some View {
         NavigationStack {
@@ -341,10 +342,14 @@ struct TonightParentView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
 
+                    liveActivityCard
                     teenStatusCard
                     metricTiles
 
-                    if model.parentTeens.contains(where: { model.teenState(for: $0.id)?.night.status == .escalating }) {
+                    if model.parentTeens.contains(where: {
+                        let status = model.teenState(for: $0.id)?.night.status
+                        return status == .escalating || status == .leftAfterArrival
+                    }) {
                         acknowledgeButtons
                     }
                 }
@@ -355,6 +360,14 @@ struct TonightParentView: View {
             .background(TwilightCanvas())
             .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showAddTeen) { AddTeenView() }
+            .sheet(isPresented: Binding(
+                get: { detailTeenId != nil },
+                set: { if !$0 { detailTeenId = nil } }
+            )) {
+                if let detailTeenId {
+                    TeenDetailView(teenId: detailTeenId)
+                }
+            }
             .sheet(isPresented: $showDemo) {
                 NavigationStack {
                     ScrollView {
@@ -460,7 +473,7 @@ struct TonightParentView: View {
 
     private var ringState: PorchlightRingState {
         let statuses = model.parentTeens.map { model.teenState(for: $0.id)?.night.status ?? .pending }
-        if statuses.contains(where: { $0 == .missed || $0 == .escalating || $0 == .arrivedLate }) {
+        if statuses.contains(where: { $0 == .missed || $0 == .escalating || $0 == .arrivedLate || $0 == .leftAfterArrival }) {
             return .alert
         }
         if !model.parentTeens.isEmpty && model.parentTeens.allSatisfy({ model.isTeenHome($0.id) }) {
@@ -538,7 +551,7 @@ struct TonightParentView: View {
             Button {
                 if model.demoMode { demo.selectTeen(teen.id) }
                 model.selectedTeenId = teen.id
-                tab = 2
+                detailTeenId = teen.id
             } label: {
                 HStack(spacing: 12) {
                     TeenAvatar(name: teen.displayName, tint: statusColor(status))
@@ -630,15 +643,55 @@ struct TonightParentView: View {
         model.parentTeens.map(\.onTimeStreak).min() ?? 0
     }
 
+    private var liveActivityCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Lock Screen Live Activity")
+                .font(.system(.headline, design: .rounded, weight: .semibold))
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(1)
+            Text("Show tonight's curfew, countdown, and home on the Lock Screen and Dynamic Island.")
+                .font(Theme.captionFont)
+                .foregroundStyle(Theme.textSecondary)
+            Button(model.liveActivity.isActive ? "End Live Activity" : "Start Live Activity") {
+                Task {
+                    if model.liveActivity.isActive {
+                        await model.endLiveActivity()
+                    } else {
+                        await model.startLiveActivity()
+                    }
+                }
+            }
+            .buttonStyle(PorchButtonStyle(filled: !model.liveActivity.isActive))
+            if let error = model.liveActivity.lastError {
+                Text(error)
+                    .font(Theme.captionFont)
+                    .foregroundStyle(Theme.statusAlert)
+            }
+        }
+        .twilightGlassCard()
+    }
+
     private var acknowledgeButtons: some View {
         VStack(spacing: 10) {
-            ForEach(model.parentTeens.filter { model.teenState(for: $0.id)?.night.status == .escalating }) { teen in
-                Button("I'm Awake · \(teen.displayName)") {
+            ForEach(model.parentTeens.filter {
+                let status = model.teenState(for: $0.id)?.night.status
+                return status == .escalating || status == .leftAfterArrival
+            }) { teen in
+                let left = model.teenState(for: teen.id)?.night.status == .leftAfterArrival
+                if left {
+                    Text("\(teen.displayName) left home after arriving")
+                        .font(Theme.bodyFont)
+                        .foregroundStyle(Color(hex: 0xFF6B74))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+                Button(left ? "Acknowledge / All Good · \(teen.displayName)" : "I'm Awake · \(teen.displayName)") {
                     if model.demoMode {
                         demo.acknowledge(teenId: teen.id)
                     } else if let nightId = model.teenState(for: teen.id)?.nightId {
                         Task { await model.acknowledge(nightId: nightId.uuidString) }
                     }
+                    Task { await model.refreshLiveActivity() }
                 }
                 .buttonStyle(PorchButtonStyle())
             }
@@ -647,7 +700,12 @@ struct TonightParentView: View {
 
     private func teenSubtitle(_ teen: TeenProfile, night: NightRecord?) -> String {
         let status = night?.status ?? .pending
+        if let destination = model.destination(for: teen.id), destination.source != "primary" {
+            return destination.label
+        }
         switch status {
+        case .leftAfterArrival:
+            return "Left home!"
         case .arrivedOnTime, .arrivedDuringGrace:
             if let arrived = night?.arrivedAt {
                 return "Home \(DemoStore.timeString(arrived)) · on time"
@@ -683,6 +741,8 @@ struct TonightParentView: View {
             return "Curfew alert"
         case .arrivedLate:
             return "Arrived late"
+        case .leftAfterArrival:
+            return "Left home!"
         default:
             return home ? "✓ Home safe" : "Out tonight"
         }
@@ -694,7 +754,7 @@ struct TonightParentView: View {
             return Color(hex: 0x4CD4A0)
         case .graceHold, .nudgeSent:
             return Color(hex: 0xFFB84D)
-        case .missed, .escalating, .arrivedLate:
+        case .missed, .escalating, .arrivedLate, .leftAfterArrival:
             return Color(hex: 0xFF6B74)
         default:
             return Theme.textSecondary

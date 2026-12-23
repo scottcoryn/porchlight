@@ -46,6 +46,8 @@ xcodegen generate
 open Porchlight.xcodeproj
 ```
 
+After pulling the Live Activity widget target, run `xcodegen generate` again so Xcode picks up `PorchlightWidgets`.
+
 In Xcode:
 
 1. Select the **Porchlight** scheme.
@@ -70,7 +72,7 @@ supabase link --project-ref YOUR_PROJECT_REF
 supabase db push
 ```
 
-   This also applies additive migrations such as `20261223150000_morning_report.sql`.
+   This also applies additive migrations such as `20261223150000_morning_report.sql` and `20261223180000_feature_pack.sql`.
 
 4. In Authentication → Providers, enable **Email** and **Apple**.
 5. Copy the project URL and anon key into `ios/Porchlight/Resources/Config.plist`.
@@ -193,7 +195,7 @@ cd supabase
 deno test --allow-read tests
 ```
 
-The suite covers on-time quiet logging, the pre-curfew nudge, heading-home grace, missed-curfew escalation to Parent 1 then Parent 2, acknowledgement, and low-battery / offline / location-off warnings.
+The suite covers on-time quiet logging, the pre-curfew nudge, heading-home grace, missed-curfew escalation to Parent 1 then Parent 2, acknowledgement, low-battery / offline / location-off warnings, per-teen home and sleepover resolution, caregiver routing, curfew-window privacy mode, and leave-after-arrival wake-ups.
 
 ## What you still need to plug in
 

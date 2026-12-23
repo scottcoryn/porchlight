@@ -17,6 +17,24 @@ struct TeenHomeView: View {
                         .font(Theme.bodyFont)
                         .foregroundStyle(Color(hex: 0x5A657A))
 
+                    if privacyBadgeVisible {
+                        Text(privacyBadgeText)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Color(hex: 0x162033))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(Color.white, in: Capsule())
+                    }
+
+                    if let destination = previewTeenId.flatMap({ model.destination(for: $0) }) {
+                        Text("Tonight: \(destination.label)")
+                            .font(Theme.labelFont)
+                            .foregroundStyle(Color(hex: 0x5A657A))
+                            .lineLimit(1)
+                    }
+
                     if model.demoMode, demo.teens.count > 1 {
                         Picker("Preview teen", selection: Binding(
                             get: { demo.previewTeenId },
@@ -114,11 +132,22 @@ struct TeenHomeView: View {
     }
 
     private var isHome: Bool {
-        if model.demoMode, let previewTeenId { return demo.isHome(previewTeenId) }
-        return model.location.lastSample.flatMap {
-            guard let family = model.family else { return false }
-            return CurfewEngine.isHome(sample: $0, home: family.home, radius: family.geofenceRadiusM)
-        } ?? false
+        if let previewTeenId { return model.isTeenHome(previewTeenId) }
+        return false
+    }
+
+    private var previewTeenProfile: TeenProfile? {
+        if model.demoMode { return demo.previewTeen }
+        return model.parentTeens.first { $0.id == previewTeenId } ?? model.activeFamily?.teens.first
+    }
+
+    private var privacyBadgeVisible: Bool {
+        previewTeenProfile?.trackingMode == .curfewWindow
+    }
+
+    private var privacyBadgeText: String {
+        let minutes = previewTeenProfile?.privacyWindowMinutes ?? 30
+        return "Privacy Mode · Location checked only \(minutes) min before curfew"
     }
 
     private var countdown: String {

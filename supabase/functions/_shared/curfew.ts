@@ -92,18 +92,112 @@ export function evaluateNight(snapshot: TeenNightSnapshot): Evaluation {
   const withinGraceRadius = distanceM !== null && distanceM <= ONE_MILE_M;
   const headingHome = location ? isHeadingHome(location, snapshot.home) : false;
 
-  if (snapshot.arrivedAt && snapshot.arrivedAt.getTime() <= curfewAt.getTime()) {
+  if (snapshot.arrivedAt) {
+    const arrivedStatus: NightStatus = snapshot.priorArrivedStatus ??
+      (snapshot.arrivedAt.getTime() <= curfewAt.getTime()
+        ? (snapshot.graceStartedAt ? "arrived_during_grace" : "arrived_on_time")
+        : "arrived_late");
+    const alertOnLeave = snapshot.alertOnLeaveAfterArrival !== false;
+
+    if (isHome || !location) {
+      return {
+        nightDate,
+        effectiveCurfewAt: curfewAt,
+        isHome: Boolean(isHome || !location),
+        distanceM,
+        headingHome,
+        withinGraceRadius,
+        actions: snapshot.escalation.startedAt && !snapshot.escalation.acknowledgedAt
+          ? [{
+            type: "stop_escalation",
+            reason: "Teen returned to the designated home after leaving.",
+          }]
+          : [],
+        nextStatus: arrivedStatus,
+        quietArrival: arrivedStatus !== "arrived_late",
+        escalationStep: "none",
+      };
+    }
+
+    if (!alertOnLeave) {
+      return {
+        nightDate,
+        effectiveCurfewAt: curfewAt,
+        isHome: false,
+        distanceM,
+        headingHome,
+        withinGraceRadius,
+        actions: [],
+        nextStatus: arrivedStatus,
+        quietArrival: arrivedStatus !== "arrived_late",
+        escalationStep: "none",
+      };
+    }
+
+    if (snapshot.escalation.acknowledgedAt) {
+      return {
+        nightDate,
+        effectiveCurfewAt: curfewAt,
+        isHome: false,
+        distanceM,
+        headingHome,
+        withinGraceRadius,
+        actions: [],
+        nextStatus: "acknowledged",
+        quietArrival: false,
+        escalationStep: "acknowledged",
+      };
+    }
+
+    const leaveActions: CurfewAction[] = [];
+    if (!snapshot.leftAfterArrivalAt && !snapshot.escalation.pushSentAt) {
+      leaveActions.push({
+        type: "start_leave_after_arrival",
+        reason:
+          "Teen left the designated home after arriving. Wake the routed parents immediately.",
+      });
+    } else {
+      const esc = snapshot.escalation;
+      if (!esc.pushSentAt) {
+        leaveActions.push({
+          type: "start_leave_after_arrival",
+          reason:
+            "Teen left the designated home after arriving. Wake the routed parents immediately.",
+        });
+      } else if (
+        !esc.parent1CallAt &&
+        minutesBetween(snapshot.now, esc.pushSentAt) >= PARENT_CALL_DELAY_MINUTES
+      ) {
+        leaveActions.push({
+          type: "call_parent1",
+          reason: "Leave-after-arrival push unacknowledged after 2 minutes. Call Parent 1.",
+        });
+      } else if (
+        esc.parent1CallAt &&
+        !esc.parent2CallAt &&
+        (parent1CallFinishedWithoutAck(snapshot) ||
+          minutesBetween(snapshot.now, esc.parent1CallAt) >=
+            PARENT2_CALL_DELAY_MINUTES)
+      ) {
+        leaveActions.push({
+          type: "call_parent2",
+          reason:
+            "Parent 1 did not acknowledge the leave-after-arrival alert. Call Parent 2.",
+        });
+      }
+    }
+
     return {
       nightDate,
       effectiveCurfewAt: curfewAt,
-      isHome: true,
+      isHome: false,
       distanceM,
       headingHome,
       withinGraceRadius,
-      actions: [],
-      nextStatus: "arrived_on_time",
-      quietArrival: true,
-      escalationStep: "none",
+      actions: leaveActions,
+      nextStatus: "left_after_arrival",
+      quietArrival: false,
+      escalationStep: currentStep(snapshot),
     };
   }
 
