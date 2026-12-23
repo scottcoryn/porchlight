@@ -532,8 +532,13 @@ struct TonightParentView: View {
         return tonightNow.timeIntervalSince(start) / window
     }
 
+    private var highlightedTeenId: UUID? {
+        if allTeensHome { return focusedTeenId }
+        return featuredTeen?.id
+    }
+
     private var ringSubject: String {
-        if allTeensHome {
+        if allTeensHome && focusedTeenId == nil {
             let count = model.parentTeens.count
             return count == 1 ? (model.parentTeens.first?.displayName.uppercased() ?? "HOME") : "ALL \(count) HOME"
         }
@@ -600,36 +605,39 @@ struct TonightParentView: View {
         let state = model.teenState(for: teen.id)
         let night = state?.night
         let status = night?.status ?? .pending
-        let focused = featuredTeen?.id == teen.id
+        let focused = highlightedTeenId == teen.id
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 Button {
                     focusTeen(teen)
                 } label: {
-                    HStack(spacing: 12) {
+                    HStack(alignment: .center, spacing: 12) {
                         TeenAvatar(name: teen.displayName, tint: statusColor(status))
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(teen.displayName)
-                                .font(.system(.headline, design: .rounded, weight: .semibold))
-                                .foregroundStyle(Theme.textPrimary)
-                                .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(alignment: .center, spacing: 8) {
+                                Text(teen.displayName)
+                                    .font(.system(.headline, design: .rounded, weight: .semibold))
+                                    .foregroundStyle(Theme.textPrimary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 6)
+                                StatusPill(
+                                    text: pillText(status, home: model.isTeenHome(teen.id)),
+                                    color: statusColor(status),
+                                    compact: true
+                                )
+                            }
                             Text(teenSubtitle(teen, night: night))
                                 .font(.footnote)
                                 .foregroundStyle(Theme.textSecondary)
                                 .monospacedDigit()
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         .layoutPriority(1)
-                        Spacer(minLength: 6)
-                        StatusPill(
-                            text: pillText(status, home: model.isTeenHome(teen.id)),
-                            color: statusColor(status),
-                            compact: true
-                        )
                     }
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("\(teen.displayName), \(teenSubtitle(teen, night: night))")
+                .accessibilityHint(focused ? "Opens details" : "Shows this teen on the countdown ring")
 
                 Button {
                     openTeenDetail(teen)
@@ -792,7 +800,7 @@ struct TonightParentView: View {
     private func focusTeen(_ teen: TeenProfile) {
         if model.demoMode { demo.selectTeen(teen.id) }
         model.selectedTeenId = teen.id
-        if focusedTeenId == teen.id {
+        if highlightedTeenId == teen.id {
             detailTeenId = teen.id
         } else {
             focusedTeenId = teen.id
@@ -820,7 +828,9 @@ struct TonightParentView: View {
         if remaining < 0 {
             let past = max(1, Int((-remaining) / 60))
             if past >= 60 {
-                return "\(past / 60)h \(past % 60)m past curfew"
+                let hours = past / 60
+                let minutes = past % 60
+                return minutes == 0 ? "\(hours)h past curfew" : "\(hours)h \(minutes)m past curfew"
             }
             return "\(past)m past curfew"
         }
@@ -829,8 +839,10 @@ struct TonightParentView: View {
 
     private func shortCountdown(_ remaining: TimeInterval) -> String {
         let total = max(0, Int(remaining))
+        if total < 60 { return "1m" }
         let hours = total / 3600
         let minutes = (total % 3600) / 60
+        if hours > 0 && minutes == 0 { return "\(hours)h" }
         if hours > 0 { return "\(hours)h \(minutes)m" }
         return "\(minutes)m"
     }

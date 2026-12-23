@@ -260,12 +260,12 @@ struct PorchlightCountdownRing: View {
                 .frame(width: size, height: size)
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.6), value: clampedProgress)
             tipDot
-            VStack(spacing: 2) {
+            VStack(spacing: subject.isEmpty ? 2 : 1) {
                 if !subject.isEmpty {
                     Text(subject)
                         .font(.system(.caption2, weight: .semibold))
-                        .tracking(1.4)
-                        .foregroundStyle(Color(hex: 0xFFB84D))
+                        .tracking(1.6)
+                        .foregroundStyle(Color(hex: 0xF4F1EA))
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                 }
@@ -276,7 +276,7 @@ struct PorchlightCountdownRing: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 Text(value)
-                    .font(.system(size: size * 0.22, weight: .semibold, design: .rounded))
+                    .font(.system(size: size * (subject.isEmpty ? 0.22 : 0.20), weight: .semibold, design: .rounded))
                     .foregroundStyle(Theme.textPrimary)
                     .monospacedDigit()
                     .tracking(-0.5)
@@ -295,6 +295,7 @@ struct PorchlightCountdownRing: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
+            .padding(.horizontal, lineWidth + 10)
         }
         .frame(width: size, height: size)
         .background(
@@ -308,7 +309,7 @@ struct PorchlightCountdownRing: View {
             .allowsHitTesting(false)
         )
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(eyebrow)
+        .accessibilityLabel(subject.isEmpty ? eyebrow : "\(subject). \(eyebrow)")
         .accessibilityValue("\(value) \(unit). \(caption)")
     }
 
