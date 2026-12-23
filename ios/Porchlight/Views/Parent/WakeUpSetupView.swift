@@ -48,7 +48,7 @@ struct WakeUpSetupView: View {
                 }
                 .padding(20)
             }
-            .background(PorchBackground(nightstandGlow: true))
+            .background(TwilightCanvas())
             .navigationTitle("Emergency Bypass")
             .sheet(isPresented: $showShare) {
                 if let shareURL {

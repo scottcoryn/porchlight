@@ -16,8 +16,9 @@ final class DemoStore: ObservableObject {
 
     let parent1Id = UUID()
     let parent2Id = UUID()
-    let mayaId = UUID()
-    let noahId = UUID()
+    let johnnyId = UUID()
+    let jayceId = UUID()
+    let solangeId = UUID()
 
     init() {
         let family = FamilySnapshot(
@@ -36,8 +37,8 @@ final class DemoStore: ObservableObject {
         self.family = family
         self.currentUserId = parent1Id
         self.role = .parent
-        self.selectedTeenId = mayaId
-        self.previewTeenId = mayaId
+        self.selectedTeenId = johnnyId
+        self.previewTeenId = johnnyId
         self.teenStates = [:]
         self.now = DemoStore.sampleEvening()
         self.morningReportPushEnabled = UserDefaults.standard.object(forKey: "porchlight.morningReportPushEnabled") as? Bool ?? true
@@ -49,7 +50,7 @@ final class DemoStore: ObservableObject {
     var teens: [TeenProfile] { family.teens }
 
     var selectedTeen: TeenProfile {
-        teenProfile(for: selectedTeenId) ?? teens.first ?? TeenProfile(id: mayaId, displayName: "Maya", weeknightCurfew: "22:00", weekendCurfew: "23:30", onTimeStreak: 4)
+        teenProfile(for: selectedTeenId) ?? teens.first ?? TeenProfile(id: johnnyId, displayName: "Johnny", weeknightCurfew: "22:30", weekendCurfew: "00:00", onTimeStreak: 5)
     }
 
     var previewTeen: TeenProfile {
@@ -98,11 +99,11 @@ final class DemoStore: ObservableObject {
         for teen in family.teens {
             teenStates[teen.id] = makeState(
                 teenId: teen.id,
-                battery: teen.id == noahId ? 41 : 64,
-                lat: teen.id == noahId ? 37.8120 : 37.8199
+                battery: demoBattery(for: teen.id),
+                lat: demoLatitude(for: teen.id)
             )
         }
-        events = ["Evening reset. Maya and Noah are out with their own curfews."]
+        events = ["Evening reset. Johnny, Jayce, and Solange are out with their own curfews."]
         evaluate()
     }
 
@@ -371,21 +372,36 @@ final class DemoStore: ObservableObject {
     }
 
     private func bootstrap() {
-        let maya = TeenProfile(id: mayaId, displayName: "Maya", weeknightCurfew: "22:00", weekendCurfew: "23:30", onTimeStreak: 4)
-        let noah = TeenProfile(id: noahId, displayName: "Noah", weeknightCurfew: "22:30", weekendCurfew: "00:00", onTimeStreak: 2)
+        let johnny = TeenProfile(id: johnnyId, displayName: "Johnny", weeknightCurfew: "22:30", weekendCurfew: "00:00", onTimeStreak: 5)
+        let jayce = TeenProfile(id: jayceId, displayName: "Jayce", weeknightCurfew: "22:00", weekendCurfew: "23:30", onTimeStreak: 7)
+        let solange = TeenProfile(id: solangeId, displayName: "Solange", weeknightCurfew: "23:00", weekendCurfew: "00:30", onTimeStreak: 3)
         family.members = [
             FamilyMember(id: parent1Id, displayName: "Alex", role: .parent, parentSlot: 1, phoneE164: "+15555550101"),
             FamilyMember(id: parent2Id, displayName: "Jordan", role: .parent, parentSlot: 2, phoneE164: "+15555550102"),
-            FamilyMember(id: mayaId, displayName: "Maya", role: .teen, parentSlot: nil, phoneE164: nil),
-            FamilyMember(id: noahId, displayName: "Noah", role: .teen, parentSlot: nil, phoneE164: nil)
+            FamilyMember(id: johnnyId, displayName: "Johnny", role: .teen, parentSlot: nil, phoneE164: nil),
+            FamilyMember(id: jayceId, displayName: "Jayce", role: .teen, parentSlot: nil, phoneE164: nil),
+            FamilyMember(id: solangeId, displayName: "Solange", role: .teen, parentSlot: nil, phoneE164: nil)
         ]
-        family.teens = [maya, noah]
+        family.teens = [johnny, jayce, solange]
         teenStates = [
-            mayaId: makeState(teenId: mayaId, battery: 64, lat: 37.8199),
-            noahId: makeState(teenId: noahId, battery: 41, lat: 37.8120)
+            johnnyId: makeState(teenId: johnnyId, battery: demoBattery(for: johnnyId), lat: demoLatitude(for: johnnyId)),
+            jayceId: makeState(teenId: jayceId, battery: demoBattery(for: jayceId), lat: demoLatitude(for: jayceId)),
+            solangeId: makeState(teenId: solangeId, battery: demoBattery(for: solangeId), lat: demoLatitude(for: solangeId))
         ]
-        events = ["Demo family ready. Maya and Noah have independent curfews."]
+        events = ["Demo family ready. Johnny, Jayce, and Solange have independent curfews."]
         evaluate()
+    }
+
+    private func demoBattery(for teenId: UUID) -> Int {
+        if teenId == jayceId { return 58 }
+        if teenId == solangeId { return 73 }
+        return 64
+    }
+
+    private func demoLatitude(for teenId: UUID) -> Double {
+        if teenId == jayceId { return 37.8120 }
+        if teenId == solangeId { return 37.8088 }
+        return 37.8199
     }
 
     private func makeState(teenId: UUID, battery: Int, lat: Double) -> TeenNightState {

@@ -7,13 +7,13 @@ struct TeenHomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 20) {
                     Text("Tonight")
                         .font(Theme.titleFont)
-                        .foregroundStyle(Theme.textPrimary)
+                        .foregroundStyle(Color(hex: 0x162033))
                     Text("Porchlight only checks whether you made it home. No live map for parents.")
                         .font(Theme.bodyFont)
-                        .foregroundStyle(Theme.textSecondary)
+                        .foregroundStyle(Color(hex: 0x5A657A))
 
                     if model.demoMode, demo.teens.count > 1 {
                         Picker("Preview teen", selection: Binding(
@@ -28,29 +28,28 @@ struct TeenHomeView: View {
                     }
 
                     PorchCard {
-                        VStack(alignment: .leading, spacing: 12) {
-                            StatusPill(
-                                text: isHome ? "You're home" : "You're away",
-                                color: isHome ? Theme.statusSafe : Theme.textSecondary
-                            )
-                            Text(curfewClock)
-                                .font(Theme.clockFont)
-                                .foregroundStyle(Theme.textPrimary)
-                                .monospacedDigit()
+                        VStack(alignment: .leading, spacing: 14) {
+                            HStack(spacing: 14) {
+                                StatusEmblem(name: teenEmblemName, label: teenEmblemLabel, size: 72)
+                                VStack(alignment: .leading, spacing: 8) {
+                                    StatusPill(
+                                        text: isHome ? "You're home" : teenEmblemLabel,
+                                        color: isHome ? Theme.statusSafe : Theme.textSecondary
+                                    )
+                                    Text(curfewClock)
+                                        .font(Theme.clockFont)
+                                        .foregroundStyle(Color(hex: 0x162033))
+                                        .monospacedDigit()
+                                }
+                            }
                             Text("Curfew in \(countdown)")
                                 .font(Theme.headlineFont)
-                                .foregroundStyle(Theme.accentAmber)
+                                .foregroundStyle(Color(hex: 0xD98218))
                                 .monospacedDigit()
                             Text("On-time streak: \(streak)")
                                 .font(Theme.labelFont)
                                 .foregroundStyle(Theme.statusSafe)
                                 .monospacedDigit()
-                            if let miles = milesAway, !isHome {
-                                Text(String(format: "%.1f miles from home", miles))
-                                    .font(Theme.captionFont)
-                                    .foregroundStyle(Theme.textSecondary)
-                                    .monospacedDigit()
-                            }
                         }
                     }
 
@@ -84,7 +83,7 @@ struct TeenHomeView: View {
                 }
                 .padding(20)
             }
-            .background(PorchBackground())
+            .background(Color(hex: 0xF9F7F3).ignoresSafeArea())
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink("Settings") { SettingsView() }
@@ -129,12 +128,14 @@ struct TeenHomeView: View {
         return model.parentTeens.first { $0.id == previewTeenId }?.onTimeStreak ?? 0
     }
 
-    private var milesAway: Double? {
-        if model.demoMode, let previewTeenId, let meters = demo.distanceMeters(for: previewTeenId) {
-            return meters / 1609.344
-        }
-        if let meters = model.location.distanceToHome { return meters / 1609.344 }
-        return nil
+    private var teenEmblemName: String {
+        if isHome { return "StatusHomeSafe" }
+        return previewState?.night.status.emblemName ?? "StatusOutTonight"
+    }
+
+    private var teenEmblemLabel: String {
+        if isHome { return "Home safe" }
+        return previewState?.night.status.emblemLabel ?? "Out tonight"
     }
 
     private var showNudge: Bool {

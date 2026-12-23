@@ -67,7 +67,13 @@ struct SettingsView: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(PorchBackground())
+        .background {
+            if model.activeRole == .parent {
+                TwilightCanvas()
+            } else {
+                Color(hex: 0xF9F7F3).ignoresSafeArea()
+            }
+        }
         .navigationTitle("Settings")
         .sheet(isPresented: $showPaywall) { PaywallView() }
         .onAppear {

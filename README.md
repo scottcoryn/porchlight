@@ -52,7 +52,7 @@ In Xcode:
 2. Confirm the StoreKit configuration is `Porchlight.storekit` (Edit Scheme → Run → Options).
 3. Run on an iPhone simulator.
 4. Leave **Demo / Preview Mode** on.
-5. Enter Parent Mode or Teen Mode. Demo Mode seeds Maya and Noah with different curfews. Use the simulator controls to try on-time arrival, All Home On Time, grace buffer, missed curfew, and low battery.
+5. Enter Parent Mode or Teen Mode. Demo Mode seeds Johnny, Jayce, and Solange with different curfews. Use the simulator controls to try on-time arrival, All Home On Time, grace buffer, missed curfew, and low battery.
 6. On the Morning Sleep Report, tap **Send Test Morning Notification**, wait 2 seconds, then tap the banner to jump back to that report. Parent Settings has the **Morning Report Notification** toggle and delivery time.
 
 Demo Mode does not need Supabase, Twilio, or APNs.

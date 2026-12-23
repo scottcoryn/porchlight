@@ -117,7 +117,7 @@ final class AppModel: ObservableObject {
             family = demo.family
             isSignedIn = true
         }
-        parentTab = 0
+        parentTab = 1
     }
 
     func morningReportNotificationBody() -> String {

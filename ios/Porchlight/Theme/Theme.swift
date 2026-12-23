@@ -10,6 +10,8 @@ enum Theme {
     static let statusSafe = PorchlightColor.statusSafe
     static let statusGrace = PorchlightColor.statusGrace
     static let statusAlert = PorchlightColor.statusAlert
+    static let duskBlue = PorchlightColor.duskBlue
+    static let midnightPorch = PorchlightColor.midnightPorch
 
     /// Filled amber buttons use `textPrimary` so Light Mode stays readable on `#D98218`.
     static let onAccent = PorchlightColor.textPrimary
@@ -54,7 +56,19 @@ struct PorchBackground: View {
     }
 }
 
+struct TwilightCanvas: View {
+    var body: some View {
+        LinearGradient(
+            colors: [PorchlightColor.duskBlue, PorchlightColor.midnightPorch],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .ignoresSafeArea()
+    }
+}
+
 struct PorchCard<Content: View>: View {
+    @Environment(\.colorScheme) private var scheme
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -65,8 +79,43 @@ struct PorchCard<Content: View>: View {
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .stroke(Theme.textSecondary.opacity(0.18), lineWidth: 1)
+                    .strokeBorder(
+                        scheme == .dark ? Color.white.opacity(0.12) : Color(hex: 0x162033).opacity(0.06),
+                        lineWidth: 1
+                    )
             )
+            .shadow(
+                color: scheme == .dark ? .clear : Color(hex: 0x162033).opacity(0.06),
+                radius: 12,
+                x: 0,
+                y: 4
+            )
+    }
+}
+
+struct TwilightGlassCardModifier: ViewModifier {
+    var radius: CGFloat = 20
+    var padding: CGFloat = 18
+
+    func body(content: Content) -> some View {
+        content
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(Color(hex: 0x17223B).opacity(0.58))
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+            )
+    }
+}
+
+extension View {
+    func twilightGlassCard(radius: CGFloat = 20, padding: CGFloat = 18) -> some View {
+        modifier(TwilightGlassCardModifier(radius: radius, padding: padding))
     }
 }
 
@@ -80,7 +129,11 @@ struct PorchButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
             .background(filled ? Theme.accentAmber : Theme.bgSurface)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .clipShape(Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(filled ? Color.clear : Theme.accentAmber.opacity(0.7), lineWidth: 1.5)
+            )
             .opacity(configuration.isPressed ? 0.82 : 1)
     }
 }
@@ -90,12 +143,190 @@ struct StatusPill: View {
     var color: Color
 
     var body: some View {
-        Text(text)
-            .font(Theme.labelFont.weight(.semibold))
-            .foregroundStyle(color)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(color.opacity(0.14))
-            .clipShape(Capsule())
+        HStack(spacing: 6) {
+            Circle()
+                .fill(color)
+                .frame(width: 6, height: 6)
+            Text(text)
+                .font(.system(.footnote, weight: .semibold))
+        }
+        .foregroundStyle(color)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(color.opacity(0.16), in: Capsule())
+        .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+enum PorchlightRingState: Equatable {
+    case waiting
+    case safe
+    case alert
+
+    var color: Color {
+        switch self {
+        case .waiting: return Color(hex: 0xFFB84D)
+        case .safe: return Color(hex: 0x4CD4A0)
+        case .alert: return Color(hex: 0xFF6B74)
+        }
+    }
+}
+
+struct PorchlightCountdownRing: View {
+    var progress: Double
+    var state: PorchlightRingState
+    var eyebrow: String
+    var value: String
+    var unit: String
+    var caption: String
+    var size: CGFloat = 220
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var clampedProgress: Double {
+        min(max(progress, 0.02), 1)
+    }
+
+    private var lineWidth: CGFloat { max(10, size * 0.055) }
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(Color.white.opacity(0.08), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+            Circle()
+                .trim(from: 0, to: clampedProgress)
+                .stroke(
+                    state.color,
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                )
+                .rotationEffect(.degrees(-90))
+                .shadow(color: state.color.opacity(0.55), radius: 10)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.6), value: clampedProgress)
+            tipDot
+            VStack(spacing: 2) {
+                Text(eyebrow)
+                    .font(.system(.caption, weight: .semibold))
+                    .tracking(1.2)
+                    .foregroundStyle(Theme.textSecondary)
+                Text(value)
+                    .font(.system(size: size * 0.22, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Theme.textPrimary)
+                    .monospacedDigit()
+                    .tracking(-0.5)
+                if !unit.isEmpty {
+                    Text(unit)
+                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                Text(caption)
+                    .font(Theme.captionFont)
+                    .foregroundStyle(Theme.textSecondary)
+                    .monospacedDigit()
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(eyebrow)
+        .accessibilityValue("\(value) \(unit). \(caption)")
+    }
+
+    private var tipDot: some View {
+        let radius = (size - lineWidth) / 2
+        let angle = -Double.pi / 2 + (2 * Double.pi * clampedProgress)
+        return Circle()
+            .fill(state.color)
+            .frame(width: 12, height: 12)
+            .shadow(color: state.color.opacity(0.95), radius: 8)
+            .offset(
+                x: CGFloat(cos(angle)) * radius,
+                y: CGFloat(sin(angle)) * radius
+            )
+    }
+}
+
+struct TwilightTabBar: View {
+    @Binding var selection: Int
+
+    private let items: [(tag: Int, title: String, icon: String)] = [
+        (0, "Tonight", "moon.fill"),
+        (1, "Mornings", "sun.max.fill"),
+        (2, "Curfews", "clock.fill"),
+        (3, "Settings", "gearshape.fill")
+    ]
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(items, id: \.tag) { item in
+                Button {
+                    selection = item.tag
+                } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: item.icon)
+                            .font(.system(size: 16, weight: .semibold))
+                        Text(item.title)
+                            .font(.system(.caption2, weight: .semibold))
+                    }
+                    .foregroundStyle(selection == item.tag ? Color(hex: 0xFFB84D) : Theme.textSecondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .shadow(color: selection == item.tag ? Color(hex: 0xFFB84D).opacity(0.55) : .clear, radius: 8)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+        .padding(.horizontal, 22)
+        .padding(.bottom, 10)
+    }
+}
+
+struct StatusEmblem: View {
+    var name: String
+    var label: String
+    var size: CGFloat = 72
+
+    var body: some View {
+        Image(name)
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .accessibilityLabel(label)
+    }
+}
+
+struct TeenAvatar: View {
+    var name: String
+    var tint: Color = Color(hex: 0xFFB84D)
+
+    var body: some View {
+        Text(String(name.prefix(1)).uppercased())
+            .font(.system(.subheadline, design: .rounded, weight: .semibold))
+            .foregroundStyle(tint)
+            .frame(width: 36, height: 36)
+            .background(tint.opacity(0.16), in: Circle())
+            .overlay(Circle().strokeBorder(tint.opacity(0.35), lineWidth: 1))
+    }
+}
+
+struct WelcomeHero: View {
+    var height: CGFloat = 300
+
+    var body: some View {
+        Image("PorchlightHero")
+            .resizable()
+            .aspectRatio(16.0 / 9.0, contentMode: .fill)
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .clipped()
+            .overlay(alignment: .bottom) {
+                LinearGradient(
+                    colors: [PorchlightColor.bgCanvas.opacity(0), PorchlightColor.bgCanvas],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 96)
+            }
+            .accessibilityHidden(true)
     }
 }

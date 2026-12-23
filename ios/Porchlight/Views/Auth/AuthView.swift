@@ -13,38 +13,42 @@ struct AuthView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                Text("Porchlight")
-                    .font(Theme.titleFont)
-                    .foregroundStyle(Theme.textPrimary)
-                Text("Quiet overnight arrivals. A wake-up call only if curfew is missed.")
-                    .font(Theme.bodyFont)
-                    .foregroundStyle(Theme.textSecondary)
+            VStack(alignment: .leading, spacing: 0) {
+                WelcomeHero()
+                VStack(alignment: .leading, spacing: 22) {
+                    Text("Porchlight")
+                        .font(Theme.titleFont)
+                        .foregroundStyle(Theme.textPrimary)
+                    Text("Quiet overnight arrivals. A wake-up call only if curfew is missed.")
+                        .font(Theme.bodyFont)
+                        .foregroundStyle(Theme.textSecondary)
 
-                PorchCard {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Toggle("Demo / Preview Mode", isOn: Binding(
-                            get: { model.demoMode },
-                            set: { model.setDemoMode($0) }
-                        ))
-                        .tint(Theme.accentAmber)
-                        Text("Walk through Parent Mode and Teen Mode in Simulator before adding live credentials.")
-                            .font(Theme.captionFont)
-                            .foregroundStyle(Theme.textSecondary)
+                    PorchCard {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Toggle("Demo / Preview Mode", isOn: Binding(
+                                get: { model.demoMode },
+                                set: { model.setDemoMode($0) }
+                            ))
+                            .tint(Theme.accentAmber)
+                            Text("Walk through Parent Mode and Teen Mode in Simulator before adding live credentials.")
+                                .font(Theme.captionFont)
+                                .foregroundStyle(Theme.textSecondary)
+                        }
+                    }
+
+                    if model.demoMode {
+                        Button("Enter Parent Mode") { model.signInDemo(role: .parent) }
+                            .buttonStyle(PorchButtonStyle())
+                        Button("Enter Teen Mode") { model.signInDemo(role: .teen) }
+                            .buttonStyle(PorchButtonStyle(filled: false))
+                    } else {
+                        liveForm
                     }
                 }
-
-                if model.demoMode {
-                    Button("Enter Parent Mode") { model.signInDemo(role: .parent) }
-                        .buttonStyle(PorchButtonStyle())
-                    Button("Enter Teen Mode") { model.signInDemo(role: .teen) }
-                        .buttonStyle(PorchButtonStyle(filled: false))
-                } else {
-                    liveForm
-                }
+                .padding(24)
             }
-            .padding(24)
         }
+        .ignoresSafeArea(edges: .top)
         .background(PorchBackground())
     }
 

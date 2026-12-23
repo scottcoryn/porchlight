@@ -15,6 +15,8 @@ struct OnboardingFlowView: View {
 
     var body: some View {
         NavigationStack {
+            VStack(spacing: 0) {
+                WelcomeHero(height: 220)
             Form {
                 Section("Who is using this phone?") {
                     Picker("Role", selection: $role) {
@@ -59,6 +61,8 @@ struct OnboardingFlowView: View {
             .background(PorchBackground())
             .tint(Theme.accentAmber)
             .navigationTitle("Set up Porchlight")
+            }
+            .ignoresSafeArea(edges: .top)
         }
     }
 

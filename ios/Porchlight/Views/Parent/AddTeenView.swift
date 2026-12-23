@@ -48,7 +48,7 @@ struct AddTeenView: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(PorchBackground(nightstandGlow: true))
+            .background(TwilightCanvas())
             .navigationTitle("Add Teen")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

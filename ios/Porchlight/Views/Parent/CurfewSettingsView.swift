@@ -75,7 +75,7 @@ struct CurfewSettingsView: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(PorchBackground(nightstandGlow: true))
+            .background(TwilightCanvas())
             .navigationTitle("Curfew")
             .onAppear {
                 selectedTeenId = model.activeSelectedTeenId ?? teens.first?.id

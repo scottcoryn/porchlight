@@ -27,6 +27,12 @@ public enum PorchlightColor {
 
     /// Missed curfew and wake-up call escalation only.
     public static let statusAlert = Color.dynamic(light: 0xD64550, dark: 0xFF6B74)
+
+    /// Twilight Glass dusk wash at the top of Parent Mode (`#1E2E52`).
+    public static let duskBlue = Color(hex: 0x1E2E52)
+
+    /// Midnight Porch at the bottom of the Twilight Glass canvas (`#0E1525`).
+    public static let midnightPorch = Color(hex: 0x0E1525)
 }
 
 public extension Color {
@@ -34,6 +40,16 @@ public extension Color {
         Color(UIColor { traits in
             traits.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light)
         })
+    }
+
+    init(hex: UInt32, opacity: Double = 1) {
+        self.init(
+            .sRGB,
+            red: Double((hex >> 16) & 0xFF) / 255,
+            green: Double((hex >> 8) & 0xFF) / 255,
+            blue: Double(hex & 0xFF) / 255,
+            opacity: opacity
+        )
     }
 }
 

@@ -32,6 +32,28 @@ enum NightStatus: String, Codable {
         case .arrivedLate: return "Arrived after curfew"
         }
     }
+
+    var emblemName: String {
+        switch self {
+        case .arrivedOnTime, .arrivedDuringGrace:
+            return "StatusHomeSafe"
+        case .graceHold, .nudgeSent:
+            return "StatusHeadingHome"
+        default:
+            return "StatusOutTonight"
+        }
+    }
+
+    var emblemLabel: String {
+        switch self {
+        case .arrivedOnTime, .arrivedDuringGrace:
+            return "Home safe"
+        case .graceHold, .nudgeSent:
+            return "Heading home"
+        default:
+            return "Out tonight"
+        }
+    }
 }
 
 struct Coordinate: Codable, Equatable {
