@@ -3,10 +3,10 @@
 <plist version="1.0">
 <dict>
 	<key>SUPABASE_URL</key>
-	<string>https://YOUR_PROJECT.supabase.co</string>
+	<string>https://kermfsninluiaolnlvbq.supabase.co</string>
 	<key>SUPABASE_ANON_KEY</key>
-	<string>YOUR_SUPABASE_ANON_KEY</string>
+	<string>sb_publishable_PUX6ww2oKz0HLQQEwHnCWA_NYbzakZ2</string>
 	<key>TWILIO_ALERT_NUMBER</key>
-	<string>+15555550100</string>
+	<string>+17372583478</string>
 </dict>
 </plist>

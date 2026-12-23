@@ -101,6 +101,10 @@ struct TeenHomeView: View {
                     }
 
                     if model.demoMode {
+                        Button("Switch to Live Mode") {
+                            model.switchToLiveMode()
+                        }
+                        .buttonStyle(PorchButtonStyle())
                         DemoControlsView(teenId: demo.previewTeenId)
                         Button("Switch to Parent Mode") {
                             model.signInDemo(role: .parent)

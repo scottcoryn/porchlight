@@ -11,6 +11,12 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("Preview") {
+                if model.demoMode {
+                    Button("Exit Demo Mode / Switch to Live Mode") {
+                        model.switchToLiveMode()
+                    }
+                    .font(Theme.buttonFont)
+                }
                 Toggle("Demo / Preview Mode", isOn: Binding(
                     get: { model.demoMode },
                     set: { model.setDemoMode($0) }

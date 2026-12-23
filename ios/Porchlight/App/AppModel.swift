@@ -26,11 +26,23 @@ final class AppModel: ObservableObject {
     let liveActivity = LiveActivityManager()
 
     init() {
-        let storedDemoMode = UserDefaults.standard.object(forKey: "porchlight.demoMode") as? Bool ?? true
+        let configured = AppConfig.isConfigured
+        let storedDemoMode = UserDefaults.standard.object(forKey: "porchlight.demoMode") as? Bool
+        let liveDefaultApplied = UserDefaults.standard.bool(forKey: "porchlight.liveDefaultApplied")
+        let resolvedDemoMode: Bool
+        if configured && !liveDefaultApplied {
+            resolvedDemoMode = false
+            UserDefaults.standard.set(false, forKey: "porchlight.demoMode")
+            UserDefaults.standard.set(true, forKey: "porchlight.liveDefaultApplied")
+        } else if let storedDemoMode {
+            resolvedDemoMode = storedDemoMode
+        } else {
+            resolvedDemoMode = !configured
+        }
         let storedWakeUpReady = UserDefaults.standard.object(forKey: "porchlight.wakeUpReady") as? Bool
-        demoMode = storedDemoMode
-        wakeUpReady = storedWakeUpReady ?? storedDemoMode
-        if storedDemoMode {
+        demoMode = resolvedDemoMode
+        wakeUpReady = storedWakeUpReady ?? false
+        if resolvedDemoMode {
             isSignedIn = true
             role = .parent
             family = demo.family
@@ -134,7 +146,17 @@ final class AppModel: ObservableObject {
             family = demo.family
             morningReportPushEnabled = demo.morningReportPushEnabled
             morningReportTime = demo.morningReportTime
+        } else {
+            family = nil
+            role = nil
+            liveStates = [:]
+            isSignedIn = SessionStore.accessToken != nil
         }
+    }
+
+    func switchToLiveMode() {
+        setDemoMode(false)
+        Task { await bootstrapLiveSession() }
     }
 
     func openMorningReport() {

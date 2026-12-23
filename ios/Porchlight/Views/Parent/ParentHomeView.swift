@@ -375,6 +375,11 @@ struct TonightParentView: View {
                 NavigationStack {
                     ScrollView {
                         VStack(spacing: 16) {
+                            Button("Switch to Live Mode") {
+                                showDemo = false
+                                model.switchToLiveMode()
+                            }
+                            .buttonStyle(PorchButtonStyle())
                             DemoControlsView()
                             Button("Add Teen") { showDemo = false; showAddTeen = true }
                                 .buttonStyle(PorchButtonStyle(filled: false))
