@@ -1,0 +1,2 @@
+-- Optional local seed. Create users through Auth first, then attach profiles.
+-- Demo Mode in the iOS app does not require this seed.

@@ -1,0 +1,67 @@
+import { handleCors, jsonResponse } from "../_shared/cors.ts";
+import { requireUser, serviceClient } from "../_shared/supabase.ts";
+
+Deno.serve(async (req) => {
+  const cors = handleCors(req);
+  if (cors) return cors;
+  try {
+    const { user } = await requireUser(req);
+    const body = await req.json();
+    const code = String(body.invite_code ?? "").trim().toUpperCase();
+    const role = body.role === "teen" ? "teen" : "parent";
+    if (code.length !== 6) return jsonResponse({ error: "Invite code must be 6 characters" }, 400);
+
+    const admin = serviceClient();
+    const { data: family } = await admin
+      .from("families")
+      .select("*")
+      .eq("invite_code", code)
+      .maybeSingle();
+    if (!family) return jsonResponse({ error: "Invite code not found" }, 404);
+
+    const { data: members } = await admin
+      .from("family_members")
+      .select("user_id, role, parent_slot")
+      .eq("family_id", family.id);
+
+    if ((members ?? []).some((m) => m.user_id === user.id)) {
+      return jsonResponse({ family, already_member: true });
+    }
+
+    let parentSlot: number | null = null;
+    if (role === "parent") {
+      const taken = new Set((members ?? []).filter((m) => m.role === "parent").map((m) => m.parent_slot));
+      if (!taken.has(1)) parentSlot = 1;
+      else if (!taken.has(2)) parentSlot = 2;
+      else return jsonResponse({ error: "This family already has two parents" }, 409);
+    }
+
+    await admin.from("family_members").insert({
+      family_id: family.id,
+      user_id: user.id,
+      role,
+      parent_slot: parentSlot,
+    });
+
+    if (role === "teen") {
+      await admin.from("teens").upsert({
+        user_id: user.id,
+        family_id: family.id,
+        weeknight_curfew: body.weeknight_curfew ?? "22:00",
+        weekend_curfew: body.weekend_curfew ?? "23:30",
+      });
+    }
+
+    if (body.display_name || body.phone_e164) {
+      await admin.from("profiles").update({
+        display_name: body.display_name,
+        phone_e164: body.phone_e164,
+      }).eq("id", user.id);
+    }
+
+    return jsonResponse({ family, role, parent_slot: parentSlot });
+  } catch (error) {
+    if (error instanceof Response) return error;
+    return jsonResponse({ error: String(error) }, 500);
+  }
+});

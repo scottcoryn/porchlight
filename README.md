@@ -1,0 +1,212 @@
+# Porchlight
+
+Porchlight is a personal iOS side project for parents of teenagers. When a teen makes curfew, the arrival is logged quietly overnight. If they miss curfew, Porchlight escalates: a time-sensitive push to both parents, then an automated Twilio wake-up call that can break through Silent Mode and Sleep Focus after the parent saves the alert number with **Emergency Bypass**.
+
+This repository is a native iOS + Supabase monorepo. It is not a web app.
+
+## What V1 includes
+
+1. Family pairing with Parent Mode and Teen Mode, Sign in with Apple or email, home geofence, and a 6-character invite code.
+2. Teen background location with `CLCircularRegion` monitoring, significant location changes, and a respectful Teen Mode UI (countdown, Home/Away, streak).
+3. Per-teen weeknight and weekend curfews, plus a Tonight Only override that expires the next night.
+4. A 15-minute pre-curfew nudge and a 1-tap **Request +15 min** flow for parents to approve or decline.
+5. A configurable 5-to-10 minute heading-home grace buffer when the teen is within 1 mile of home and moving toward home.
+6. Low-battery, location-off, and stale-heartbeat warnings to parents before bedtime.
+7. A quiet Morning Sleep Report with arrival time and on-time streak.
+8. Escalating wake-up: parent push with **I'm Awake**, Twilio call to Parent 1 with **Press 1**, then Parent 2 if needed. Includes Emergency Bypass contact-card setup and a test call.
+9. StoreKit 2 family subscription: **$4.99/month** or **$39.99/year**, 14-day free trial.
+
+A local **Demo / Preview Mode** is on by default so you can click through both roles in Simulator before wiring live credentials.
+
+## Repository layout
+
+```
+ios/                  Native SwiftUI iOS 17+ app (XcodeGen)
+  project.yml
+  Porchlight/         App sources, Theme.swift tokens, StoreKit config
+  PorchlightTests/    Local curfew helper tests
+supabase/             Backend
+  config.toml
+  migrations/         Schema + RLS
+  functions/          Edge Functions (Deno)
+  tests/              Curfew evaluation + escalation state machine
+README.md
+```
+
+## 1. Run the iOS app in Simulator (Demo Mode)
+
+You need a Mac with Xcode 16+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+
+```bash
+brew install xcodegen
+cd ios
+xcodegen generate
+open Porchlight.xcodeproj
+```
+
+In Xcode:
+
+1. Select the **Porchlight** scheme.
+2. Confirm the StoreKit configuration is `Porchlight.storekit` (Edit Scheme → Run → Options).
+3. Run on an iPhone simulator.
+4. Leave **Demo / Preview Mode** on.
+5. Enter Parent Mode or Teen Mode and use the simulator controls to try on-time arrival, grace buffer, missed curfew, and low battery.
+
+Demo Mode does not need Supabase, Twilio, or APNs.
+
+## 2. Supabase setup
+
+1. Create a project at [https://supabase.com](https://supabase.com).
+2. Install the CLI: `brew install supabase/tap/supabase`.
+3. From this repo:
+
+```bash
+cd supabase
+supabase login
+supabase link --project-ref YOUR_PROJECT_REF
+supabase db push
+```
+
+4. In Authentication → Providers, enable **Email** and **Apple**.
+5. Copy the project URL and anon key into `ios/Porchlight/Resources/Config.plist`.
+6. Deploy functions:
+
+```bash
+supabase functions deploy create-family
+supabase functions deploy join-family
+supabase functions deploy register-device
+supabase functions deploy heartbeat
+supabase functions deploy request-extension
+supabase functions deploy respond-extension
+supabase functions deploy acknowledge-alert
+supabase functions deploy sleep-report
+supabase functions deploy test-wake-call
+supabase functions deploy evaluate-curfews
+supabase functions deploy twilio-voice
+supabase functions deploy twilio-status
+```
+
+7. Set Edge Function secrets:
+
+```bash
+supabase secrets set \
+  TWILIO_ACCOUNT_SID=ACxxxx \
+  TWILIO_AUTH_TOKEN=xxxx \
+  TWILIO_FROM_NUMBER=+15555550100 \
+  TWILIO_VOICE_WEBHOOK_BASE=https://YOUR_PROJECT.functions.supabase.co \
+  APNS_KEY_ID=xxxx \
+  APNS_TEAM_ID=xxxx \
+  APNS_BUNDLE_ID=app.porchlight.ios \
+  APNS_PRIVATE_KEY="$(cat AuthKey_XXXX.p8)" \
+  APNS_USE_SANDBOX=true \
+  CRON_SECRET=replace-with-long-random-string
+```
+
+`SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically in the hosted Edge Function environment.
+
+8. Schedule curfew evaluation every minute. In the SQL editor:
+
+```sql
+select cron.schedule(
+  'porchlight-evaluate-curfews',
+  '* * * * *',
+  $$
+  select net.http_post(
+    url := 'https://YOUR_PROJECT.functions.supabase.co/evaluate-curfews',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'x-cron-secret', 'replace-with-long-random-string'
+    ),
+    body := '{}'::jsonb
+  );
+  $$
+);
+```
+
+Enable the `pg_cron` and `pg_net` extensions first if the project does not already have them.
+
+## 3. Twilio Programmable Voice
+
+1. Create a Twilio account and buy a voice-capable number.
+2. Put the Account SID, Auth Token, and number in the secrets above.
+3. `TWILIO_VOICE_WEBHOOK_BASE` must be the public Functions URL with no trailing slash.
+4. The `twilio-voice` function returns TwiML that says which teen missed curfew, last known distance/time, and **Press 1 to acknowledge**.
+5. `twilio-status` records no-answer / busy / completed so Parent 2 can be called next.
+6. Parents must save the Twilio number as a contact and enable Emergency Bypass. The in-app Wake-up tab exports that `.vcf`.
+
+US A2P / voice compliance still applies to your Twilio account. Use a real parent phone number in E.164 format (`+1…`).
+
+## 4. APNs push setup
+
+1. In Apple Developer, create an App ID for `app.porchlight.ios` with Push Notifications, Sign in with Apple, and Time Sensitive Notifications.
+2. Create an APNs Auth Key (`.p8`) and note the Key ID and Team ID.
+3. Store the key contents in `APNS_PRIVATE_KEY`. Keep `APNS_USE_SANDBOX=true` for development and TestFlight builds signed with a development/sandbox entitlement; set it to `false` for production.
+4. In Xcode, set your Team ID on the Porchlight target. The entitlements file already requests push, Sign in with Apple, and time-sensitive notifications.
+
+Time-sensitive pushes still respect Focus unless the parent allows Porchlight in Focus settings. The Twilio call plus Emergency Bypass is the guaranteed wake-up path.
+
+## 5. StoreKit 2
+
+Local testing uses `ios/Porchlight/Resources/Porchlight.storekit`:
+
+| Product ID | Price | Trial |
+| --- | --- | --- |
+| `app.porchlight.family.monthly` | $4.99/month | 14 days |
+| `app.porchlight.family.yearly` | $39.99/year | 14 days |
+
+For TestFlight / App Store:
+
+1. Create a subscription group **Porchlight Family**.
+2. Add the two auto-renewable products with the IDs above.
+3. Add a 14-day free introductory offer on both.
+4. Enable Family Sharing if you want the plan shareable through Apple Family Sharing. Porchlight’s own family pairing is separate and still required for curfew features.
+5. Submit the subscriptions with the first TestFlight build.
+
+## 6. Sign in with Apple + bundle ID
+
+1. Change `bundleIdPrefix` / `PRODUCT_BUNDLE_IDENTIFIER` in `ios/project.yml` if you are not using `app.porchlight.ios`.
+2. Re-run `xcodegen generate`.
+3. In Supabase Apple provider settings, set the Services ID / bundle ID and the Apple secret.
+4. Add the iOS URL scheme / redirect `porchlight://auth-callback` if you enable web OAuth fallback. Native Sign in with Apple uses the identity token grant.
+
+## 7. TestFlight
+
+1. Create the app record in App Store Connect.
+2. Archive from Xcode (Any iOS Device) with a Distribution certificate.
+3. Upload the build.
+4. Add internal testers.
+5. On a real parent iPhone: install, sign in, create a family, export the contact card, enable Emergency Bypass, send a test wake-up call, and confirm it rings with Silent Mode and Sleep Focus on.
+6. On a real teen iPhone: join with the invite code, grant Always location, and confirm a home arrival is logged.
+
+Background location and phone calls cannot be fully proven in Simulator.
+
+## 8. Backend tests
+
+```bash
+# Deno 2+
+cd supabase
+deno test --allow-read tests
+```
+
+The suite covers on-time quiet logging, the pre-curfew nudge, heading-home grace, missed-curfew escalation to Parent 1 then Parent 2, acknowledgement, and low-battery / offline / location-off warnings.
+
+## What you still need to plug in
+
+| Item | Where |
+| --- | --- |
+| Supabase URL + anon key | `ios/Porchlight/Resources/Config.plist` |
+| Apple Developer Team ID | Xcode signing |
+| Bundle ID, push, Sign in with Apple | Apple Developer + Xcode |
+| APNs `.p8` key | Supabase secrets |
+| Twilio SID, token, number | Supabase secrets |
+| Parent phone numbers | In-app onboarding |
+| StoreKit products | App Store Connect |
+| Cron secret + schedule | Supabase SQL |
+
+## Design tokens
+
+All colors live in `ios/Porchlight/Theme/Theme.swift`. Replace the hex values in `Theme.Palette` to drop in a final palette without editing views.
+
+## Privacy stance
+
+Teen Mode is written as a curfew check, not a live tracker. Parents see Home/Away, tonight’s status, and the morning report. Raw heartbeats exist so grace, offline warnings, and missed-curfew distance can work. Use Porchlight with the teen’s knowledge.

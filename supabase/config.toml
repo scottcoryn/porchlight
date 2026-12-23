@@ -1,0 +1,83 @@
+# Porchlight local / hosted Supabase config.
+# Docs: https://supabase.com/docs/guides/cli/config
+
+project_id = "porchlight"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "storage", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 15
+
+[studio]
+enabled = true
+port = 54323
+
+[inbucket]
+enabled = true
+port = 54324
+
+[storage]
+enabled = true
+
+[auth]
+enabled = true
+site_url = "porchlight://auth-callback"
+additional_redirect_urls = ["porchlight://auth-callback"]
+jwt_expiry = 3600
+enable_signup = true
+
+[auth.email]
+enable_signup = true
+double_confirm_changes = true
+enable_confirmations = false
+
+[auth.external.apple]
+enabled = true
+client_id = "env(APPLE_CLIENT_ID)"
+secret = "env(APPLE_SECRET)"
+
+[edge_runtime]
+enabled = true
+policy = "per_worker"
+
+[functions.evaluate-curfews]
+verify_jwt = false
+
+[functions.twilio-voice]
+verify_jwt = false
+
+[functions.twilio-status]
+verify_jwt = false
+
+[functions.heartbeat]
+verify_jwt = true
+
+[functions.create-family]
+verify_jwt = true
+
+[functions.join-family]
+verify_jwt = true
+
+[functions.request-extension]
+verify_jwt = true
+
+[functions.respond-extension]
+verify_jwt = true
+
+[functions.acknowledge-alert]
+verify_jwt = true
+
+[functions.register-device]
+verify_jwt = true
+
+[functions.test-wake-call]
+verify_jwt = true
+
+[functions.sleep-report]
+verify_jwt = true

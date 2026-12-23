@@ -1,0 +1,54 @@
+import Foundation
+import Security
+
+enum SessionStore {
+    private static let service = "app.porchlight.ios"
+
+    static func save(token: String, userId: String) {
+        set("access_token", token)
+        set("user_id", userId)
+    }
+
+    static var accessToken: String? { get("access_token") }
+    static var userId: String? { get("user_id") }
+
+    static func clear() {
+        delete("access_token")
+        delete("user_id")
+    }
+
+    private static func set(_ account: String, _ value: String) {
+        delete(account)
+        let payload = value.data(using: .utf8) ?? Data()
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecValueData as String: payload
+        ]
+        SecItemAdd(query as CFDictionary, nil)
+    }
+
+    private static func get(_ account: String) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        guard status == errSecSuccess, let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private static func delete(_ account: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+}

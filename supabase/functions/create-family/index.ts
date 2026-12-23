@@ -1,0 +1,70 @@
+import { handleCors, jsonResponse } from "../_shared/cors.ts";
+import { requireUser, serviceClient } from "../_shared/supabase.ts";
+
+Deno.serve(async (req) => {
+  const cors = handleCors(req);
+  if (cors) return cors;
+  try {
+    const { user } = await requireUser(req);
+    const body = await req.json();
+    const admin = serviceClient();
+
+    const { data: existing } = await admin
+      .from("family_members")
+      .select("family_id")
+      .eq("user_id", user.id)
+      .maybeSingle();
+    if (existing) {
+      return jsonResponse({ error: "Already in a family" }, 409);
+    }
+
+    let invite = "";
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const { data } = await admin.rpc("generate_invite_code");
+      invite = String(data ?? "");
+      const { data: clash } = await admin
+        .from("families")
+        .select("id")
+        .eq("invite_code", invite)
+        .maybeSingle();
+      if (!clash && invite.length === 6) break;
+    }
+
+    const { data: family, error } = await admin
+      .from("families")
+      .insert({
+        name: body.name ?? "Our family",
+        home_address: body.home_address ?? null,
+        home_lat: body.home_lat ?? null,
+        home_lng: body.home_lng ?? null,
+        geofence_radius_m: body.geofence_radius_m ?? 150,
+        grace_minutes: body.grace_minutes ?? 8,
+        timezone: body.timezone ?? "America/Los_Angeles",
+        invite_code: invite,
+        twilio_alert_number: Deno.env.get("TWILIO_FROM_NUMBER") ?? null,
+        created_by: user.id,
+      })
+      .select()
+      .single();
+    if (error || !family) return jsonResponse({ error: error?.message ?? "Create failed" }, 400);
+
+    await admin.from("family_members").insert({
+      family_id: family.id,
+      user_id: user.id,
+      role: "parent",
+      parent_slot: 1,
+    });
+
+    if (body.display_name || body.phone_e164) {
+      await admin.from("profiles").update({
+        display_name: body.display_name,
+        phone_e164: body.phone_e164,
+      }).eq("id", user.id);
+    }
+
+    return jsonResponse({ family });
+  } catch (error) {
+    if (error instanceof Response) return error;
+    return jsonResponse({ error: String(error) }, 500);
+  }
+});
