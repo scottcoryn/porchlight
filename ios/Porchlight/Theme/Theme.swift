@@ -409,10 +409,13 @@ struct StatusEmblem: View {
     var size: CGFloat = 72
 
     var body: some View {
-        Image(name)
-            .resizable()
-            .scaledToFit()
+        Color.clear
             .frame(width: size, height: size)
+            .overlay {
+                Image(name)
+                    .resizable()
+                    .scaledToFit()
+            }
             .accessibilityLabel(label)
     }
 }
@@ -435,11 +438,14 @@ struct WelcomeHero: View {
     var height: CGFloat = 300
 
     var body: some View {
-        Image("PorchlightHero")
-            .resizable()
-            .aspectRatio(16.0 / 9.0, contentMode: .fill)
+        Color.clear
             .frame(maxWidth: .infinity)
             .frame(height: height)
+            .overlay {
+                Image("PorchlightHero")
+                    .resizable()
+                    .scaledToFill()
+            }
             .clipped()
             .overlay(alignment: .bottom) {
                 LinearGradient(

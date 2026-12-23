@@ -406,10 +406,13 @@ struct TonightParentView: View {
 
     private var topBar: some View {
         HStack(spacing: 10) {
-            Image("PorchlightMark")
-                .resizable()
-                .scaledToFit()
+            Color.clear
                 .frame(width: 24, height: 24)
+                .overlay {
+                    Image("PorchlightMark")
+                        .resizable()
+                        .scaledToFit()
+                }
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             Text("Porchlight")
                 .font(.subheadline.weight(.semibold))

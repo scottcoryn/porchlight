@@ -19,20 +19,24 @@ struct AuthView: View {
                     Text("Porchlight")
                         .font(Theme.titleFont)
                         .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     Text("Quiet overnight arrivals. A wake-up call only if curfew is missed.")
                         .font(Theme.bodyFont)
                         .foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     PorchCard {
                         VStack(alignment: .leading, spacing: 12) {
-                            Toggle("Demo / Preview Mode", isOn: Binding(
+                            Toggle("Preview Mode", isOn: Binding(
                                 get: { model.demoMode },
                                 set: { model.setDemoMode($0) }
                             ))
                             .tint(Theme.accentAmber)
-                            Text("Walk through Parent Mode and Teen Mode in Simulator before adding live credentials.")
+                            Text("Explore sample data before setting up your family.")
                                 .font(Theme.captionFont)
                                 .foregroundStyle(Theme.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
 
@@ -45,9 +49,13 @@ struct AuthView: View {
                         liveForm
                     }
                 }
-                .padding(24)
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+                .padding(.bottom, 36)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .clipped()
         .ignoresSafeArea(edges: .top)
         .background(PorchBackground())
     }
@@ -57,13 +65,16 @@ struct AuthView: View {
             if isSignUp {
                 TextField("Your name", text: $displayName)
                     .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: .infinity)
             }
             TextField("Email", text: $email)
                 .textInputAutocapitalization(.never)
                 .keyboardType(.emailAddress)
                 .textFieldStyle(.roundedBorder)
+                .frame(maxWidth: .infinity)
             SecureField("Password", text: $password)
                 .textFieldStyle(.roundedBorder)
+                .frame(maxWidth: .infinity)
 
             Button(isSignUp ? "Create account" : "Sign in") {
                 Task { await submitEmail() }
@@ -79,6 +90,7 @@ struct AuthView: View {
                 Task { await handleApple(result) }
             }
             .signInWithAppleButtonStyle(.white)
+            .frame(maxWidth: .infinity)
             .frame(height: 48)
 
             Button(isSignUp ? "Have an account? Sign in" : "Need an account? Sign up") {
@@ -91,6 +103,7 @@ struct AuthView: View {
                 Text(error).foregroundStyle(Theme.statusAlert).font(Theme.captionFont)
             }
         }
+        .frame(maxWidth: .infinity)
     }
 
     private func submitEmail() async {
