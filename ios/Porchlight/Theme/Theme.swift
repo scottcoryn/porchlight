@@ -57,13 +57,29 @@ struct PorchBackground: View {
 }
 
 struct TwilightCanvas: View {
+    var ambientTint: Color = Color(hex: 0xFFB84D)
+
     var body: some View {
-        LinearGradient(
-            colors: [PorchlightColor.duskBlue, PorchlightColor.midnightPorch],
-            startPoint: .top,
-            endPoint: .bottom
-        )
+        ZStack {
+            LinearGradient(
+                colors: [PorchlightColor.duskBlue, PorchlightColor.midnightPorch],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            RadialGradient(
+                colors: [ambientTint.opacity(0.18), Color.clear],
+                center: UnitPoint(x: 0.5, y: 0.28),
+                startRadius: 16,
+                endRadius: 260
+            )
+            LinearGradient(
+                colors: [Color.clear, Color.black.opacity(0.34)],
+                startPoint: .center,
+                endPoint: .bottom
+            )
+        }
         .ignoresSafeArea()
+        .allowsHitTesting(false)
     }
 }
 
@@ -102,14 +118,37 @@ struct TwilightGlassCardModifier: ViewModifier {
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(Color(hex: 0x17223B).opacity(0.58))
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                ZStack {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(Color(hex: 0x17223B).opacity(0.55))
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.08), Color.clear],
+                                startPoint: .top,
+                                endPoint: .center
+                            )
+                        )
+                }
             }
             .overlay(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.24),
+                                Color.white.opacity(0.08),
+                                Color.white.opacity(0.03)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 1
+                    )
             )
+            .shadow(color: Color.black.opacity(0.35), radius: 18, x: 0, y: 10)
     }
 }
 
@@ -194,8 +233,25 @@ struct PorchlightCountdownRing: View {
 
     var body: some View {
         ZStack {
+            RadialGradient(
+                colors: [state.color.opacity(0.18), Color.clear],
+                center: .center,
+                startRadius: 12,
+                endRadius: size * 0.78
+            )
+            .frame(width: size * 1.42, height: size * 1.42)
+            .allowsHitTesting(false)
             Circle()
                 .stroke(Color.white.opacity(0.08), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+            Circle()
+                .trim(from: 0, to: clampedProgress)
+                .stroke(
+                    state.color.opacity(0.55),
+                    style: StrokeStyle(lineWidth: lineWidth + 7, lineCap: .round)
+                )
+                .rotationEffect(.degrees(-90))
+                .blur(radius: 8)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.6), value: clampedProgress)
             Circle()
                 .trim(from: 0, to: clampedProgress)
                 .stroke(
@@ -243,14 +299,19 @@ struct PorchlightCountdownRing: View {
     private var tipDot: some View {
         let radius = (size - lineWidth) / 2
         let angle = -Double.pi / 2 + (2 * Double.pi * clampedProgress)
-        return Circle()
-            .fill(state.color)
-            .frame(width: 12, height: 12)
-            .shadow(color: state.color.opacity(0.95), radius: 8)
-            .offset(
-                x: CGFloat(cos(angle)) * radius,
-                y: CGFloat(sin(angle)) * radius
-            )
+        return ZStack {
+            Circle()
+                .fill(state.color)
+                .frame(width: 12, height: 12)
+                .shadow(color: state.color.opacity(0.95), radius: 8)
+            Circle()
+                .fill(Color.white)
+                .frame(width: 6, height: 6)
+        }
+        .offset(
+            x: CGFloat(cos(angle)) * radius,
+            y: CGFloat(sin(angle)) * radius
+        )
     }
 }
 
@@ -281,14 +342,40 @@ struct TwilightTabBar: View {
                     .foregroundStyle(selection == item.tag ? Color(hex: 0xFFB84D) : Theme.textSecondary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
+                    .background {
+                        if selection == item.tag {
+                            Capsule()
+                                .fill(Color(hex: 0xFFB84D).opacity(0.12))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 4)
+                        }
+                    }
                     .shadow(color: selection == item.tag ? Color(hex: 0xFFB84D).opacity(0.55) : .clear, radius: 8)
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 10)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+        .background {
+            ZStack {
+                Capsule()
+                    .fill(Color(hex: 0x0E1525).opacity(0.55))
+                Capsule()
+                    .fill(.ultraThinMaterial)
+            }
+        }
+        .overlay(
+            Capsule()
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.22), Color.white.opacity(0.05)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
+        )
+        .shadow(color: Color.black.opacity(0.45), radius: 20, x: 0, y: 10)
         .padding(.horizontal, 22)
         .padding(.bottom, 10)
     }

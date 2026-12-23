@@ -6,7 +6,7 @@ struct ParentHomeView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            TwilightCanvas()
+            TwilightCanvas(ambientTint: parentAmbientTint)
             Group {
                 switch model.parentTab {
                 case 1:
@@ -27,6 +27,16 @@ struct ParentHomeView: View {
         .onAppear {
             if model.demoMode { demo.evaluate() }
         }
+    }
+
+    private var parentAmbientTint: Color {
+        if model.parentTab == 1 {
+            let rows = model.sleepRows()
+            if !rows.isEmpty && rows.allSatisfy({ $0.status == .arrivedOnTime || $0.status == .arrivedDuringGrace }) {
+                return Color(hex: 0x4CD4A0)
+            }
+        }
+        return Color(hex: 0xFFB84D)
     }
 }
 
@@ -74,7 +84,11 @@ struct SleepReportView: View {
                 .padding(.top, 12)
                 .padding(.bottom, 24)
             }
-            .background(TwilightCanvas())
+            .background(
+                TwilightCanvas(
+                    ambientTint: hero.kind == .allSafe ? Color(hex: 0x4CD4A0) : Color(hex: 0xFFB84D)
+                )
+            )
             .toolbar(.hidden, for: .navigationBar)
         }
         .onAppear(perform: loadMorningPrefs)
