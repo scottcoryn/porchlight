@@ -11,6 +11,8 @@ struct TeenHomeView: View {
                     Text("Tonight")
                         .font(Theme.titleFont)
                         .foregroundStyle(Color(hex: 0x162033))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     Text("Porchlight only checks whether you made it home. No live map for parents.")
                         .font(Theme.bodyFont)
                         .foregroundStyle(Color(hex: 0x5A657A))
@@ -34,22 +36,29 @@ struct TeenHomeView: View {
                                 VStack(alignment: .leading, spacing: 8) {
                                     StatusPill(
                                         text: isHome ? "You're home" : teenEmblemLabel,
-                                        color: isHome ? Theme.statusSafe : Theme.textSecondary
+                                        color: isHome ? Theme.statusSafe : Theme.textSecondary,
+                                        compact: true
                                     )
                                     Text(curfewClock)
                                         .font(Theme.clockFont)
                                         .foregroundStyle(Color(hex: 0x162033))
                                         .monospacedDigit()
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.7)
                                 }
                             }
                             Text("Curfew in \(countdown)")
                                 .font(Theme.headlineFont)
                                 .foregroundStyle(Color(hex: 0xD98218))
                                 .monospacedDigit()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                             Text("On-time streak: \(streak)")
                                 .font(Theme.labelFont)
                                 .foregroundStyle(Theme.statusSafe)
                                 .monospacedDigit()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                         }
                     }
 

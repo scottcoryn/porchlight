@@ -141,19 +141,23 @@ struct PorchButtonStyle: ButtonStyle {
 struct StatusPill: View {
     var text: String
     var color: Color
+    var compact: Bool = false
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: compact ? 5 : 6) {
             Circle()
                 .fill(color)
-                .frame(width: 6, height: 6)
+                .frame(width: compact ? 5 : 6, height: compact ? 5 : 6)
             Text(text)
-                .font(.system(.footnote, weight: .semibold))
+                .font(.system(compact ? .caption2 : .footnote, weight: .semibold))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
         }
         .foregroundStyle(color)
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.vertical, compact ? 5 : 6)
         .background(color.opacity(0.16), in: Capsule())
+        .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
     }
 }
@@ -179,11 +183,11 @@ struct PorchlightCountdownRing: View {
     var value: String
     var unit: String
     var caption: String
-    var size: CGFloat = 220
+    var size: CGFloat = 192
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var clampedProgress: Double {
-        min(max(progress, 0.02), 1)
+        min(max(progress, 0.04), 0.94)
     }
 
     private var lineWidth: CGFloat { max(10, size * 0.055) }
@@ -207,20 +211,27 @@ struct PorchlightCountdownRing: View {
                     .font(.system(.caption, weight: .semibold))
                     .tracking(1.2)
                     .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 Text(value)
                     .font(.system(size: size * 0.22, weight: .semibold, design: .rounded))
                     .foregroundStyle(Theme.textPrimary)
                     .monospacedDigit()
                     .tracking(-0.5)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 if !unit.isEmpty {
                     Text(unit)
                         .font(.system(.subheadline, design: .rounded, weight: .semibold))
                         .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
                 }
                 Text(caption)
                     .font(Theme.captionFont)
                     .foregroundStyle(Theme.textSecondary)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
         }
         .frame(width: size, height: size)
@@ -264,6 +275,8 @@ struct TwilightTabBar: View {
                             .font(.system(size: 16, weight: .semibold))
                         Text(item.title)
                             .font(.system(.caption2, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
                     .foregroundStyle(selection == item.tag ? Color(hex: 0xFFB84D) : Theme.textSecondary)
                     .frame(maxWidth: .infinity)

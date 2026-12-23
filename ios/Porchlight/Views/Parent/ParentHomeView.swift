@@ -45,9 +45,13 @@ struct SleepReportView: View {
                         .font(.system(.caption, weight: .semibold))
                         .tracking(1.4)
                         .foregroundStyle(Color(hex: 0xFFB84D))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     Text("Good morning")
                         .font(.system(.title, design: .rounded, weight: .bold))
                         .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
 
                     StatusEmblem(name: morningEmblem, label: morningEmblemLabel, size: 132)
                         .shadow(color: heroColor.opacity(0.45), radius: 22)
@@ -132,14 +136,18 @@ struct SleepReportView: View {
 
     private var overnightLog: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
+            HStack(spacing: 8) {
                 Text("Overnight log")
                     .font(.system(.headline, design: .rounded, weight: .semibold))
                     .foregroundStyle(Theme.textPrimary)
-                Spacer()
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 8)
                 Text(logCaption)
                     .font(Theme.captionFont)
                     .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
             ForEach(rows) { row in
                 HStack(spacing: 12) {
@@ -148,19 +156,27 @@ struct SleepReportView: View {
                         Text(row.teenName)
                             .font(.system(.subheadline, weight: .semibold))
                             .foregroundStyle(Theme.textPrimary)
+                            .lineLimit(1)
                         Text(arrivalSubtitle(row))
                             .font(Theme.captionFont)
                             .foregroundStyle(Theme.textSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
-                    Spacer()
+                    .layoutPriority(1)
+                    Spacer(minLength: 8)
                     if let arrived = row.arrivedAt {
                         Text(DemoStore.timeString(arrived))
                             .font(.system(.subheadline, design: .rounded, weight: .semibold))
                             .foregroundStyle(Theme.textPrimary)
                             .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     } else {
                         Text("—")
                             .foregroundStyle(Theme.textSecondary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                 }
             }
@@ -185,10 +201,14 @@ struct SleepReportView: View {
                 Text(hero.kind == .allSafe ? "Emergency Bypass stayed quiet" : "Emergency Bypass stayed ready")
                     .font(.system(.subheadline, weight: .semibold))
                     .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 Text(streakCaption)
                     .font(Theme.captionFont)
                     .foregroundStyle(Theme.textSecondary)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
             Spacer()
         }
@@ -281,14 +301,18 @@ struct TonightParentView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     topBar
-                    HStack(alignment: .firstTextBaseline) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("Tonight")
                             .font(.system(.largeTitle, design: .rounded, weight: .bold))
                             .foregroundStyle(Theme.textPrimary)
-                        Spacer()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        Spacer(minLength: 8)
                         Text(tonightDateLabel)
                             .font(Theme.labelFont)
                             .foregroundStyle(Theme.textSecondary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
 
                     PorchlightCountdownRing(
@@ -297,10 +321,11 @@ struct TonightParentView: View {
                         eyebrow: ringEyebrow,
                         value: ringValue,
                         unit: ringUnit,
-                        caption: ringCaption
+                        caption: ringCaption,
+                        size: 192
                     )
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 2)
 
                     teenStatusCard
                     metricTiles
@@ -347,29 +372,54 @@ struct TonightParentView: View {
             Image("PorchlightMark")
                 .resizable()
                 .scaledToFit()
-                .frame(width: 28, height: 28)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            Text("Porchlight · Parent")
-                .font(.system(.subheadline, weight: .semibold))
+                .frame(width: 24, height: 24)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            Text("Porchlight")
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Theme.textPrimary)
-            Spacer()
-            StatusPill(text: "Bypass armed", color: Color(hex: 0xFFB84D))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            Spacer(minLength: 8)
+            Text("Bypass armed")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color(hex: 0xFFB84D))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color(hex: 0xFFB84D).opacity(0.14), in: Capsule())
+        }
+    }
+
+    private var teenCardHeader: some View {
+        HStack(spacing: 8) {
+            Text("Teens")
+                .font(.system(.headline, design: .rounded, weight: .semibold))
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            Spacer(minLength: 8)
             if model.demoMode {
                 Button("Demo") { showDemo = true }
-                    .font(.system(.caption, weight: .semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(Color(hex: 0xFFB84D))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 5)
                     .background(Color(hex: 0xFFB84D).opacity(0.14), in: Capsule())
             }
             Button {
                 showAddTeen = true
             } label: {
-                Image(systemName: "plus")
-                    .font(.system(.subheadline, weight: .semibold))
+                Text("+ Add")
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(Theme.textPrimary)
-                    .frame(width: 28, height: 28)
-                    .background(Color.white.opacity(0.08), in: Circle())
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.white.opacity(0.08), in: Capsule())
             }
             .accessibilityLabel("Add Teen")
         }
@@ -452,6 +502,7 @@ struct TonightParentView: View {
 
     private var teenStatusCard: some View {
         VStack(alignment: .leading, spacing: 16) {
+            teenCardHeader
             if model.parentTeens.isEmpty {
                 Text("No teens are paired yet. Add a teen to start tonight's check-in.")
                     .font(Theme.bodyFont)
@@ -481,13 +532,21 @@ struct TonightParentView: View {
                         Text(teen.displayName)
                             .font(.system(.headline, design: .rounded, weight: .semibold))
                             .foregroundStyle(Theme.textPrimary)
+                            .lineLimit(1)
                         Text(teenSubtitle(teen, night: night))
-                            .font(Theme.captionFont)
+                            .font(.subheadline)
                             .foregroundStyle(Theme.textSecondary)
                             .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
+                    .layoutPriority(1)
                     Spacer(minLength: 8)
-                    StatusPill(text: pillText(status, home: model.isTeenHome(teen.id)), color: statusColor(status))
+                    StatusPill(
+                        text: pillText(status, home: model.isTeenHome(teen.id)),
+                        color: statusColor(status),
+                        compact: true
+                    )
                 }
             }
             .buttonStyle(.plain)
@@ -536,13 +595,19 @@ struct TonightParentView: View {
                 .font(.system(.caption2, weight: .semibold))
                 .tracking(0.8)
                 .foregroundStyle(Theme.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
             Text(value)
                 .font(.system(.title3, design: .rounded, weight: .semibold))
                 .foregroundStyle(valueColor)
                 .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
             Text(detail)
                 .font(Theme.captionFont)
                 .foregroundStyle(Theme.textSecondary)
+                .lineLimit(2)
+                .minimumScaleFactor(0.85)
         }
         .twilightGlassCard(padding: 14)
     }
@@ -576,7 +641,7 @@ struct TonightParentView: View {
             return "Home safe"
         case .graceHold:
             if let curfew = night?.effectiveCurfew {
-                return "Heading home · \(DemoStore.timeString(curfew))"
+                return "Heading home · ~\(DemoStore.timeString(curfew))"
             }
             return "Heading home"
         case .arrivedLate:
@@ -586,7 +651,7 @@ struct TonightParentView: View {
             return "Arrived after curfew"
         default:
             if let curfew = night?.effectiveCurfew {
-                return "Out tonight · \(DemoStore.timeString(curfew)) curfew"
+                return "\(DemoStore.timeString(curfew)) curfew"
             }
             return teen.weeknightCurfew
         }
