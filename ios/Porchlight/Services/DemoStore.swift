@@ -26,7 +26,7 @@ final class DemoStore: ObservableObject {
     let karaId = UUID()
 
     init() {
-        let family = FamilySnapshot(
+        let familySnapshot = FamilySnapshot(
             id: UUID(),
             name: "The Hale Family",
             homeAddress: "18 Porchlight Lane",
@@ -39,15 +39,23 @@ final class DemoStore: ObservableObject {
             members: [],
             teens: []
         )
-        self.family = family
-        self.currentUserId = parent1Id
-        self.role = .parent
-        self.selectedTeenId = johnnyId
-        self.previewTeenId = johnnyId
-        self.teenStates = [:]
-        self.now = DemoStore.sampleEvening()
-        self.morningReportPushEnabled = UserDefaults.standard.object(forKey: "porchlight.morningReportPushEnabled") as? Bool ?? true
-        self.morningReportTime = MorningReportClock.normalized(UserDefaults.standard.string(forKey: "porchlight.morningReportTime") ?? MorningReportClock.defaultTime)
+        let evening = DemoStore.sampleEvening()
+        let morningEnabled = UserDefaults.standard.object(forKey: "porchlight.morningReportPushEnabled") as? Bool ?? true
+        let morningTime = MorningReportClock.normalized(UserDefaults.standard.string(forKey: "porchlight.morningReportTime") ?? MorningReportClock.defaultTime)
+
+        family = familySnapshot
+        currentUserId = UUID()
+        role = .parent
+        selectedTeenId = UUID()
+        previewTeenId = UUID()
+        teenStates = [:]
+        now = evening
+        morningReportPushEnabled = morningEnabled
+        morningReportTime = morningTime
+
+        currentUserId = parent1Id
+        selectedTeenId = johnnyId
+        previewTeenId = johnnyId
         bootstrap()
         applyRole(.parent)
     }

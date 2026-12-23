@@ -26,13 +26,11 @@ final class AppModel: ObservableObject {
     let liveActivity = LiveActivityManager()
 
     init() {
-        demoMode = UserDefaults.standard.object(forKey: "porchlight.demoMode") as? Bool ?? true
-        if let stored = UserDefaults.standard.object(forKey: "porchlight.wakeUpReady") as? Bool {
-            wakeUpReady = stored
-        } else {
-            wakeUpReady = demoMode
-        }
-        if demoMode {
+        let storedDemoMode = UserDefaults.standard.object(forKey: "porchlight.demoMode") as? Bool ?? true
+        let storedWakeUpReady = UserDefaults.standard.object(forKey: "porchlight.wakeUpReady") as? Bool
+        demoMode = storedDemoMode
+        wakeUpReady = storedWakeUpReady ?? storedDemoMode
+        if storedDemoMode {
             isSignedIn = true
             role = .parent
             family = demo.family
