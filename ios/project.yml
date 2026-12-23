@@ -21,10 +21,24 @@ targets:
         excludes:
           - Resources/Info.plist
           - Resources/Porchlight.entitlements
-    resources:
+          - Resources/Assets.xcassets
+          - Resources/Assets.xcassets/**
+          - Resources/Config.plist
+          - Resources/Porchlight.storekit
+      - path: Porchlight/Resources
+        buildPhase: resources
+        excludes:
+          - Info.plist
+          - Porchlight.entitlements
+          - Assets.xcassets
+          - Assets.xcassets/**
       - path: Porchlight/Resources/Assets.xcassets
-      - path: Porchlight/Resources/Porchlight.storekit
-      - path: Porchlight/Resources/Config.plist
+        type: file
+        buildPhase: resources
+      - path: Porchlight/Resources/Info.plist
+        buildPhase: none
+      - path: Porchlight/Resources/Porchlight.entitlements
+        buildPhase: none
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.porchlight.ios
