@@ -57,6 +57,7 @@ struct OnboardingFlowView: View {
             }
             .scrollContentBackground(.hidden)
             .background(PorchBackground())
+            .tint(Theme.accentAmber)
             .navigationTitle("Set up Porchlight")
         }
     }

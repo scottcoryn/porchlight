@@ -8,11 +8,11 @@ struct DemoControlsView: View {
         PorchCard {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Simulator controls")
-                    .font(.headline)
-                    .foregroundStyle(Theme.primaryText)
+                    .font(Theme.buttonFont)
+                    .foregroundStyle(Theme.textPrimary)
                 Text("These buttons drive the same curfew rules as the backend, without Supabase or Twilio.")
                     .font(Theme.captionFont)
-                    .foregroundStyle(Theme.mutedText)
+                    .foregroundStyle(Theme.textSecondary)
 
                 ForEach(DemoScenario.allCases) { scenario in
                     Button(scenario.title) { demo.run(scenario) }
@@ -26,11 +26,11 @@ struct DemoControlsView: View {
                 .buttonStyle(PorchButtonStyle(filled: false))
 
                 if !demo.events.isEmpty {
-                    Divider().overlay(Theme.stroke)
+                    Divider().overlay(Theme.textSecondary.opacity(0.24))
                     ForEach(Array(demo.events.prefix(6).enumerated()), id: \.offset) { _, event in
                         Text(event)
                             .font(Theme.captionFont)
-                            .foregroundStyle(Theme.secondaryText)
+                            .foregroundStyle(Theme.textSecondary)
                     }
                 }
             }

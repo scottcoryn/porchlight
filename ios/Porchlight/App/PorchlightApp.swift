@@ -11,7 +11,6 @@ struct PorchlightApp: App {
                 .environmentObject(model)
                 .environmentObject(model.demo)
                 .environmentObject(model.store)
-                .preferredColorScheme(.dark)
                 .task { await model.bootstrapLiveSession() }
         }
     }

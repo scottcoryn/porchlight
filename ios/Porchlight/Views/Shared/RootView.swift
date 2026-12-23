@@ -16,6 +16,6 @@ struct RootView: View {
             }
         }
         .background(PorchBackground())
-        .tint(Theme.accent)
+        .tint(Theme.accentAmber)
     }
 }

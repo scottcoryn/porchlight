@@ -1,5 +1,7 @@
 # Porchlight
 
+Recommended App Store listing name: **Porchlight: Teen Curfew Alerts**. The home-screen name stays **Porchlight**. The locked icon is Option B, Glow Under the Eaves.
+
 Porchlight is a personal iOS side project for parents of teenagers. When a teen makes curfew, the arrival is logged quietly overnight. If they miss curfew, Porchlight escalates: a time-sensitive push to both parents, then an automated Twilio wake-up call that can break through Silent Mode and Sleep Focus after the parent saves the alert number with **Emergency Bypass**.
 
 This repository is a native iOS + Supabase monorepo. It is not a web app.
@@ -205,7 +207,22 @@ The suite covers on-time quiet logging, the pre-curfew nudge, heading-home grace
 
 ## Design tokens
 
-All colors live in `ios/Porchlight/Theme/Theme.swift`. Replace the hex values in `Theme.Palette` to drop in a final palette without editing views.
+Final Light + Dark colors live in `ios/Porchlight/Theme/PorchlightTheme.swift` as `PorchlightColor`:
+
+| Token | Light | Dark |
+| --- | --- | --- |
+| `accentAmber` | `#D98218` | `#FFB84D` |
+| `bgCanvas` | `#F9F7F3` | `#0E1525` |
+| `bgSurface` | `#FFFFFF` | `#17223B` |
+| `textPrimary` | `#162033` | `#F4F1EA` |
+| `textSecondary` | `#5A657A` | `#A8B3C7` |
+| `statusSafe` | `#2A8567` | `#4CD4A0` |
+| `statusGrace` | `#E0A526` | `#F5C451` |
+| `statusAlert` | `#D64550` | `#FF6B74` |
+
+On Light Mode, filled amber buttons use `textPrimary` (`#162033`) on `accentAmber` (`#D98218`), not white text. Display times use SF Pro Rounded; body, labels, and buttons use SF Pro; countdowns and arrival timestamps use `.monospacedDigit()`. Parent Mode nightstand screens default to Dark. Teen Mode and the Morning Sleep Report default to Light. Colors still follow SwiftUI traits if the scheme changes.
+
+The App Icon is `ios/Porchlight/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png`.
 
 ## Privacy stance
 

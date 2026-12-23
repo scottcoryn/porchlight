@@ -20,12 +20,15 @@ struct SettingsView: View {
             }
             Section("Subscription") {
                 Button("Porchlight Family plans") { showPaywall = true }
+                    .font(Theme.buttonFont)
                 Text("$4.99/month or $39.99/year after a 14-day free trial.")
                     .font(Theme.captionFont)
-                    .foregroundStyle(Theme.mutedText)
+                    .foregroundStyle(Theme.textSecondary)
+                    .monospacedDigit()
             }
             Section {
                 Button("Sign out", role: .destructive) { model.signOut() }
+                    .font(Theme.buttonFont)
             }
         }
         .scrollContentBackground(.hidden)

@@ -13,9 +13,10 @@ struct WakeUpSetupView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("Wake-up call setup")
                         .font(Theme.headlineFont)
-                        .foregroundStyle(Theme.primaryText)
+                        .foregroundStyle(Theme.textPrimary)
                     Text("Porchlight calls this number only if a teen misses curfew and the first push is not acknowledged. Save the contact, then turn on Emergency Bypass so the call can break through Silent Mode and Sleep Focus.")
-                        .foregroundStyle(Theme.secondaryText)
+                        .font(Theme.bodyFont)
+                        .foregroundStyle(Theme.textSecondary)
 
                     PorchCard {
                         VStack(alignment: .leading, spacing: 10) {
@@ -40,12 +41,14 @@ struct WakeUpSetupView: View {
                     .buttonStyle(PorchButtonStyle(filled: false))
 
                     if let testMessage {
-                        Text(testMessage).foregroundStyle(Theme.accentSoft)
+                        Text(testMessage)
+                            .font(Theme.bodyFont)
+                            .foregroundStyle(Theme.textSecondary)
                     }
                 }
                 .padding(20)
             }
-            .background(PorchBackground())
+            .background(PorchBackground(nightstandGlow: true))
             .navigationTitle("Emergency Bypass")
             .sheet(isPresented: $showShare) {
                 if let shareURL {
@@ -62,10 +65,13 @@ struct WakeUpSetupView: View {
     private func labeled(_ number: String, _ text: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Text(number)
-                .font(.headline)
-                .foregroundStyle(Theme.accent)
+                .font(Theme.headlineFont)
+                .foregroundStyle(Theme.accentAmber)
                 .frame(width: 18)
-            Text(text).foregroundStyle(Theme.primaryText)
+                .monospacedDigit()
+            Text(text)
+                .font(Theme.bodyFont)
+                .foregroundStyle(Theme.textPrimary)
         }
     }
 

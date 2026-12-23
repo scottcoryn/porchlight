@@ -19,6 +19,7 @@ struct CurfewSettingsView: View {
                             demo.updateCurfews(weeknight: clock(weeknight), weekend: clock(weekend))
                         }
                     }
+                    .font(Theme.buttonFont)
                 }
                 Section("Tonight only") {
                     Toggle("Override tonight", isOn: $overrideOn)
@@ -30,9 +31,10 @@ struct CurfewSettingsView: View {
                             demo.setTonightOverride(overrideOn ? clock(tonight) : nil)
                         }
                     }
+                    .font(Theme.buttonFont)
                     Text("A tonight override automatically falls away tomorrow. Defaults stay in place.")
                         .font(Theme.captionFont)
-                        .foregroundStyle(Theme.mutedText)
+                        .foregroundStyle(Theme.textSecondary)
                 }
                 if let family = model.activeFamily {
                     Section("Family") {
@@ -41,10 +43,11 @@ struct CurfewSettingsView: View {
                         LabeledContent("Geofence", value: "\(Int(family.geofenceRadiusM)) m")
                         LabeledContent("Grace buffer", value: "\(family.graceMinutes) min")
                     }
+                    .monospacedDigit()
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(PorchBackground())
+            .background(PorchBackground(nightstandGlow: true))
             .navigationTitle("Curfew")
             .onAppear(perform: load)
         }

@@ -16,10 +16,10 @@ struct AuthView: View {
             VStack(alignment: .leading, spacing: 22) {
                 Text("Porchlight")
                     .font(Theme.titleFont)
-                    .foregroundStyle(Theme.primaryText)
+                    .foregroundStyle(Theme.textPrimary)
                 Text("Quiet overnight arrivals. A wake-up call only if curfew is missed.")
                     .font(Theme.bodyFont)
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundStyle(Theme.textSecondary)
 
                 PorchCard {
                     VStack(alignment: .leading, spacing: 12) {
@@ -27,10 +27,10 @@ struct AuthView: View {
                             get: { model.demoMode },
                             set: { model.setDemoMode($0) }
                         ))
-                        .tint(Theme.accent)
+                        .tint(Theme.accentAmber)
                         Text("Walk through Parent Mode and Teen Mode in Simulator before adding live credentials.")
                             .font(Theme.captionFont)
-                            .foregroundStyle(Theme.mutedText)
+                            .foregroundStyle(Theme.textSecondary)
                     }
                 }
 
@@ -80,10 +80,11 @@ struct AuthView: View {
             Button(isSignUp ? "Have an account? Sign in" : "Need an account? Sign up") {
                 isSignUp.toggle()
             }
-            .foregroundStyle(Theme.accentSoft)
+            .font(Theme.buttonFont)
+            .foregroundStyle(Theme.accentAmber)
 
             if let error = model.errorMessage {
-                Text(error).foregroundStyle(Theme.danger).font(Theme.captionFont)
+                Text(error).foregroundStyle(Theme.statusAlert).font(Theme.captionFont)
             }
         }
     }

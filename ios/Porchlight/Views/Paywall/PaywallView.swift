@@ -10,9 +10,10 @@ struct PaywallView: View {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Porchlight Family")
                     .font(Theme.headlineFont)
-                    .foregroundStyle(Theme.primaryText)
+                    .foregroundStyle(Theme.textPrimary)
                 Text("14-day free trial, then $4.99/month or $39.99/year for the whole family.")
-                    .foregroundStyle(Theme.secondaryText)
+                    .font(Theme.bodyFont)
+                    .foregroundStyle(Theme.textSecondary)
 
                 if store.products.isEmpty {
                     planCard(title: "Monthly", price: "$4.99/month", subtitle: "14-day free trial")
@@ -34,7 +35,8 @@ struct PaywallView: View {
                 Button("Restore purchases") {
                     Task { await store.restore() }
                 }
-                .foregroundStyle(Theme.accentSoft)
+                .font(Theme.buttonFont)
+                .foregroundStyle(Theme.accentAmber)
 
                 Spacer()
             }
@@ -52,9 +54,12 @@ struct PaywallView: View {
     private func planCard(title: String, price: String, subtitle: String) -> some View {
         PorchCard {
             VStack(alignment: .leading, spacing: 6) {
-                Text(title).foregroundStyle(Theme.primaryText).font(.headline)
-                Text(price).foregroundStyle(Theme.accent).font(.title3.weight(.semibold))
-                Text(subtitle).foregroundStyle(Theme.mutedText).font(Theme.captionFont)
+                Text(title).foregroundStyle(Theme.textPrimary).font(Theme.buttonFont)
+                Text(price)
+                    .foregroundStyle(Theme.accentAmber)
+                    .font(Theme.headlineFont)
+                    .monospacedDigit()
+                Text(subtitle).foregroundStyle(Theme.textSecondary).font(Theme.captionFont)
             }
         }
     }
