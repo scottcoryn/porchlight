@@ -118,9 +118,109 @@ struct SleepReportRow: Identifiable, Equatable {
     var streak: Int
 }
 
+/// Independent overnight state for one teen.
+struct TeenNightState: Identifiable, Equatable {
+    var id: UUID { teenId }
+    var teenId: UUID
+    var nightId: UUID?
+    var heartbeat: HeartbeatSample
+    var night: NightRecord
+    var overrideClock: String?
+    var pendingExtension: ExtensionRequest?
+}
+
+enum SleepHeroKind: Equatable {
+    case allSafe
+    case summary(String)
+    case inProgress
+}
+
+struct SleepHeroSummary: Equatable {
+    var kind: SleepHeroKind
+    var title: String
+    var detail: String
+
+    static func make(from rows: [SleepReportRow]) -> SleepHeroSummary {
+        guard !rows.isEmpty else {
+            return SleepHeroSummary(
+                kind: .inProgress,
+                title: "Tonight's check-ins in progress",
+                detail: "Arrival times will land here once the night is underway."
+            )
+        }
+
+        let onTime = rows.filter { $0.status == .arrivedOnTime || $0.status == .arrivedDuringGrace }
+        let alerted = rows.filter {
+            $0.status == .arrivedLate || $0.status == .missed || $0.status == .escalating || $0.status == .acknowledged
+        }
+        let stillOut = rows.filter { $0.arrivedAt == nil && !alerted.contains($0) }
+
+        if onTime.count == rows.count {
+            return SleepHeroSummary(
+                kind: .allSafe,
+                title: "Everyone home safe and on time",
+                detail: "The night stayed quiet. No wake-up call was needed."
+            )
+        }
+
+        if !alerted.isEmpty {
+            let title = onTime.isEmpty
+                ? "Curfew alert triggered last night"
+                : "\(onTime.count) of \(rows.count) home on time"
+            return SleepHeroSummary(
+                kind: .summary(title),
+                title: title,
+                detail: "Open each teen below for arrival time, status, and streak."
+            )
+        }
+
+        if !stillOut.isEmpty || onTime.count < rows.count {
+            return SleepHeroSummary(
+                kind: .inProgress,
+                title: "Tonight's check-ins in progress",
+                detail: "Porchlight is still waiting on tonight's arrivals."
+            )
+        }
+
+        return SleepHeroSummary(
+            kind: .inProgress,
+            title: "Tonight's check-ins in progress",
+            detail: "Porchlight is still waiting on tonight's arrivals."
+        )
+    }
+}
+
+enum MorningReportClock {
+    static let defaultTime = "07:00"
+    static let slots: [String] = {
+        var values: [String] = []
+        for hour in 5...10 {
+            for minute in [0, 15, 30, 45] {
+                if hour == 10 && minute > 0 { continue }
+                values.append(String(format: "%02d:%02d", hour, minute))
+            }
+        }
+        return values
+    }()
+
+    static func display(_ clock: String) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        guard let date = formatter.date(from: String(clock.prefix(5))) else { return clock }
+        formatter.dateFormat = "h:mm a"
+        return formatter.string(from: date)
+    }
+
+    static func normalized(_ clock: String) -> String {
+        let prefix = String(clock.prefix(5))
+        return slots.contains(prefix) ? prefix : defaultTime
+    }
+}
+
 enum DemoScenario: String, CaseIterable, Identifiable {
     case idle
     case onTimeArrival
+    case allHomeOnTime
     case graceBuffer
     case missedCurfew
     case lowBattery
@@ -129,6 +229,7 @@ enum DemoScenario: String, CaseIterable, Identifiable {
         switch self {
         case .idle: return "Reset evening"
         case .onTimeArrival: return "On-time arrival"
+        case .allHomeOnTime: return "All Home On Time"
         case .graceBuffer: return "Heading-home grace"
         case .missedCurfew: return "Missed curfew"
         case .lowBattery: return "Low battery warning"

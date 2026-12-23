@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 
@@ -11,7 +12,11 @@ final class AppModel: ObservableObject {
     @Published var phoneE164 = ""
     @Published var errorMessage: String?
     @Published var showPaywall = false
-    @Published var tonightOverride: String?
+    @Published var liveStates: [UUID: TeenNightState] = [:]
+    @Published var selectedTeenId: UUID?
+    @Published var parentTab = 0
+    @Published var morningReportPushEnabled = true
+    @Published var morningReportTime = MorningReportClock.defaultTime
 
     let demo = DemoStore()
     let location = LocationService()
@@ -24,6 +29,8 @@ final class AppModel: ObservableObject {
             isSignedIn = true
             role = .parent
             family = demo.family
+            morningReportPushEnabled = demo.morningReportPushEnabled
+            morningReportTime = demo.morningReportTime
         } else if SessionStore.accessToken != nil {
             isSignedIn = true
         }
@@ -33,6 +40,11 @@ final class AppModel: ObservableObject {
         }
         notifications.onExtensionResponse = { [weak self] requestId, approve in
             Task { await self?.respondToExtension(requestId: requestId, approve: approve) }
+        }
+        notifications.onOpenMorningReport = { [weak self] in
+            Task { @MainActor in
+                self?.openMorningReport()
+            }
         }
         location.onHeartbeat = { [weak self] sample in
             Task { await self?.sendHeartbeat(sample) }
@@ -46,6 +58,46 @@ final class AppModel: ObservableObject {
     var activeFamily: FamilySnapshot? { demoMode ? demo.family : family }
     var activeRole: FamilyRole { demoMode ? demo.role : (role ?? .parent) }
 
+    var parentTeens: [TeenProfile] {
+        activeFamily?.teens ?? []
+    }
+
+    var activeSelectedTeenId: UUID? {
+        if demoMode { return demo.selectedTeenId }
+        return selectedTeenId ?? parentTeens.first?.id
+    }
+
+    func teenState(for teenId: UUID) -> TeenNightState? {
+        demoMode ? demo.teenStates[teenId] : liveStates[teenId]
+    }
+
+    func isTeenHome(_ teenId: UUID) -> Bool {
+        if demoMode { return demo.isHome(teenId) }
+        guard let family, let state = liveStates[teenId] else { return false }
+        return CurfewEngine.isHome(sample: state.heartbeat, home: family.home, radius: family.geofenceRadiusM)
+    }
+
+    func teenDistanceMeters(_ teenId: UUID) -> Double? {
+        let home = activeFamily?.home
+        let coordinate = teenState(for: teenId)?.heartbeat.coordinate
+        guard let home, let coordinate else { return nil }
+        return CurfewEngine.distanceMeters(from: coordinate, to: home)
+    }
+
+    func sleepRows() -> [SleepReportRow] {
+        if demoMode { return demo.sleepReport() }
+        return parentTeens.map { teen in
+            let state = liveStates[teen.id]
+            return SleepReportRow(
+                id: teen.id,
+                teenName: teen.displayName,
+                arrivedAt: state?.night.arrivedAt,
+                status: state?.night.status ?? .pending,
+                streak: teen.onTimeStreak
+            )
+        }
+    }
+
     func setDemoMode(_ enabled: Bool) {
         demoMode = enabled
         UserDefaults.standard.set(enabled, forKey: "porchlight.demoMode")
@@ -53,6 +105,57 @@ final class AppModel: ObservableObject {
             isSignedIn = true
             role = demo.role
             family = demo.family
+            morningReportPushEnabled = demo.morningReportPushEnabled
+            morningReportTime = demo.morningReportTime
+        }
+    }
+
+    func openMorningReport() {
+        if demoMode {
+            demo.applyRole(.parent)
+            role = .parent
+            family = demo.family
+            isSignedIn = true
+        }
+        parentTab = 0
+    }
+
+    func morningReportNotificationBody() -> String {
+        let hero = SleepHeroSummary.make(from: sleepRows())
+        if hero.kind == .allSafe {
+            return "Everyone home safe and on time — tap to view arrival times"
+        }
+        return "\(hero.title) — tap to view arrival times"
+    }
+
+    func sendDemoMorningReportNotification() async {
+        let nightDate = demo.teenStates.values.first?.night.nightDate ?? "2026-12-23"
+        await notifications.scheduleDemoMorningReport(
+            title: "Porchlight Morning Report",
+            body: morningReportNotificationBody(),
+            nightDate: nightDate
+        )
+    }
+
+    func saveMorningReportPrefs(enabled: Bool, time: String) async {
+        let clock = MorningReportClock.normalized(time)
+        morningReportPushEnabled = enabled
+        morningReportTime = clock
+        if demoMode {
+            demo.updateMorningReportPrefs(enabled: enabled, time: clock)
+            return
+        }
+        guard let userId = SessionStore.userId, let familyId = family?.id.uuidString else { return }
+        do {
+            try await APIClient.shared.restPatch(
+                "family_members?user_id=eq.\(userId)&family_id=eq.\(familyId)",
+                body: [
+                    "morning_report_push_enabled": enabled,
+                    "morning_report_time": clock
+                ]
+            )
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -88,21 +191,28 @@ final class AppModel: ObservableObject {
             guard let membership = memberships.first,
                   let familyId = membership["family_id"] as? String else { return }
             role = (membership["role"] as? String) == "teen" ? .teen : .parent
+            morningReportPushEnabled = membership["morning_report_push_enabled"] as? Bool ?? true
+            morningReportTime = MorningReportClock.normalized(Self.clockValue(membership["morning_report_time"], fallback: MorningReportClock.defaultTime))
             let families = try await APIClient.shared.restGet("families?id=eq.\(familyId)&select=*") as? [[String: Any]] ?? []
             guard let row = families.first else { return }
+            let teens = try await loadTeens(familyId: familyId)
             family = FamilySnapshot(
                 id: UUID(uuidString: familyId) ?? UUID(),
                 name: row["name"] as? String ?? "Our family",
                 homeAddress: row["home_address"] as? String ?? "",
-                home: Coordinate(lat: row["home_lat"] as? Double ?? 0, lng: row["home_lng"] as? Double ?? 0),
-                geofenceRadiusM: Double(row["geofence_radius_m"] as? Int ?? 150),
+                home: Coordinate(lat: Self.doubleValue(row["home_lat"]), lng: Self.doubleValue(row["home_lng"])),
+                geofenceRadiusM: Self.doubleValue(row["geofence_radius_m"], fallback: 150),
                 graceMinutes: row["grace_minutes"] as? Int ?? 8,
                 timezone: row["timezone"] as? String ?? TimeZone.current.identifier,
                 inviteCode: row["invite_code"] as? String ?? "",
                 twilioAlertNumber: row["twilio_alert_number"] as? String ?? AppConfig.twilioAlertNumber,
                 members: [],
-                teens: []
+                teens: teens
             )
+            if selectedTeenId == nil {
+                selectedTeenId = teens.first?.id
+            }
+            try await loadLiveNightStates(familyId: familyId, teens: teens, timezone: family?.timezone ?? TimeZone.current.identifier)
             if role == .teen, let family {
                 location.startMonitoring(home: family.home, radius: family.geofenceRadiusM)
             }
@@ -113,8 +223,7 @@ final class AppModel: ObservableObject {
 
     func sendHeartbeat(_ sample: HeartbeatSample) async {
         if demoMode {
-            demo.heartbeat = sample
-            demo.evaluate()
+            demo.updateHeartbeat(sample, teenId: demo.previewTeenId)
             return
         }
         guard role == .teen else { return }
@@ -141,7 +250,9 @@ final class AppModel: ObservableObject {
 
     func acknowledge(nightId: String) async {
         if demoMode {
-            demo.acknowledge()
+            if let teenId = activeSelectedTeenId {
+                demo.acknowledge(teenId: teenId)
+            }
             return
         }
         _ = try? await APIClient.shared.invoke("acknowledge-alert", body: ["night_id": nightId])
@@ -149,12 +260,197 @@ final class AppModel: ObservableObject {
 
     func respondToExtension(requestId: String, approve: Bool) async {
         if demoMode {
-            demo.respondToExtension(approve: approve)
+            if let teenId = demo.teens.first(where: { demo.state(for: $0.id).pendingExtension?.id.uuidString == requestId })?.id
+                ?? activeSelectedTeenId {
+                demo.respondToExtension(teenId: teenId, approve: approve)
+            }
             return
         }
         _ = try? await APIClient.shared.invoke("respond-extension", body: [
             "request_id": requestId,
             "approve": approve
         ])
+        await refreshFamily()
     }
+
+    func saveCurfews(teenId: UUID, weeknight: String, weekend: String) async {
+        if demoMode {
+            demo.updateCurfews(teenId: teenId, weeknight: weeknight, weekend: weekend)
+            family = demo.family
+            return
+        }
+        do {
+            try await APIClient.shared.restPatch(
+                "teens?user_id=eq.\(teenId.uuidString)",
+                body: [
+                    "weeknight_curfew": weeknight,
+                    "weekend_curfew": weekend
+                ]
+            )
+            await refreshFamily()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func saveTonightOverride(teenId: UUID, clock: String?) async {
+        if demoMode {
+            demo.setTonightOverride(clock, teenId: teenId)
+            return
+        }
+        guard let family else { return }
+        let nightDate = CurfewEngine.nightDate(now: Date(), timeZone: TimeZone(identifier: family.timezone) ?? .current)
+        do {
+            if let clock {
+                try await APIClient.shared.restUpsert(
+                    "curfew_overrides",
+                    body: [
+                        "teen_id": teenId.uuidString,
+                        "night_date": nightDate,
+                        "curfew_time": clock,
+                        "created_by": SessionStore.userId ?? ""
+                    ]
+                )
+            } else {
+                try await APIClient.shared.restDelete(
+                    "curfew_overrides?teen_id=eq.\(teenId.uuidString)&night_date=eq.\(nightDate)"
+                )
+            }
+            await refreshFamily()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func loadTeens(familyId: String) async throws -> [TeenProfile] {
+        let rows = try await APIClient.shared.restGet("teens?family_id=eq.\(familyId)&select=*") as? [[String: Any]] ?? []
+        let ids = rows.compactMap { $0["user_id"] as? String }
+        var names: [String: String] = [:]
+        if !ids.isEmpty {
+            let profiles = try await APIClient.shared.restGet("profiles?id=in.(\(ids.joined(separator: ",")))&select=id,display_name") as? [[String: Any]] ?? []
+            for profile in profiles {
+                if let id = profile["id"] as? String {
+                    names[id] = profile["display_name"] as? String ?? "Teen"
+                }
+            }
+        }
+        return rows.compactMap { row in
+            guard let id = row["user_id"] as? String, let uuid = UUID(uuidString: id) else { return nil }
+            return TeenProfile(
+                id: uuid,
+                displayName: names[id] ?? "Teen",
+                weeknightCurfew: Self.clockValue(row["weeknight_curfew"], fallback: "22:00"),
+                weekendCurfew: Self.clockValue(row["weekend_curfew"], fallback: "23:30"),
+                onTimeStreak: row["on_time_streak"] as? Int ?? 0
+            )
+        }
+    }
+
+    private func loadLiveNightStates(familyId: String, teens: [TeenProfile], timezone: String) async throws {
+        let zone = TimeZone(identifier: timezone) ?? .current
+        let nightDate = CurfewEngine.nightDate(now: Date(), timeZone: zone)
+        let nights = try await APIClient.shared.restGet("nights?family_id=eq.\(familyId)&night_date=eq.\(nightDate)&select=*") as? [[String: Any]] ?? []
+        let overrides = try await APIClient.shared.restGet("curfew_overrides?night_date=eq.\(nightDate)&select=*") as? [[String: Any]] ?? []
+        var next: [UUID: TeenNightState] = [:]
+        for teen in teens {
+            let nightRow = nights.first { ($0["teen_id"] as? String) == teen.id.uuidString }
+            let override = overrides.first { ($0["teen_id"] as? String) == teen.id.uuidString }
+            let heartbeats = try await APIClient.shared.restGet("heartbeats?teen_id=eq.\(teen.id.uuidString)&select=*&order=recorded_at.desc&limit=1") as? [[String: Any]] ?? []
+            let extensions = try await APIClient.shared.restGet("extension_requests?teen_id=eq.\(teen.id.uuidString)&status=eq.pending&select=*") as? [[String: Any]] ?? []
+            next[teen.id] = TeenNightState(
+                teenId: teen.id,
+                nightId: (nightRow?["id"] as? String).flatMap(UUID.init(uuidString:)),
+                heartbeat: Self.heartbeat(from: heartbeats.first),
+                night: Self.night(from: nightRow, teen: teen, nightDate: nightDate, overrideClock: Self.clockValue(override?["curfew_time"], fallback: ""), timezone: timezone),
+                overrideClock: override == nil ? nil : Self.clockValue(override?["curfew_time"], fallback: ""),
+                pendingExtension: Self.extensionRequest(from: extensions.first, teen: teen)
+            )
+        }
+        liveStates = next
+    }
+
+    private static func heartbeat(from row: [String: Any]?) -> HeartbeatSample {
+        guard let row else {
+            return HeartbeatSample(recordedAt: Date(), coordinate: nil, previous: nil, heading: nil, speedMps: nil, batteryPercent: nil, locationEnabled: true)
+        }
+        let lat = optionalDouble(row["lat"])
+        let lng = optionalDouble(row["lng"])
+        let previousLat = optionalDouble(row["previous_lat"])
+        let previousLng = optionalDouble(row["previous_lng"])
+        return HeartbeatSample(
+            recordedAt: isoDate(row["recorded_at"] as? String) ?? Date(),
+            coordinate: lat != nil && lng != nil ? Coordinate(lat: lat!, lng: lng!) : nil,
+            previous: previousLat != nil && previousLng != nil ? Coordinate(lat: previousLat!, lng: previousLng!) : nil,
+            heading: optionalDouble(row["heading"]),
+            speedMps: optionalDouble(row["speed_mps"]),
+            batteryPercent: row["battery_percent"] as? Int ?? (row["battery_percent"] as? NSNumber)?.intValue,
+            locationEnabled: row["location_enabled"] as? Bool ?? true
+        )
+    }
+
+    private static func night(from row: [String: Any]?, teen: TeenProfile, nightDate: String, overrideClock: String, timezone: String) -> NightRecord {
+        let zone = TimeZone(identifier: timezone) ?? .current
+        let clock = overrideClock.isEmpty
+            ? CurfewEngine.effectiveClock(teen: teen, nightDate: nightDate, timeZone: zone, overrideClock: nil)
+            : overrideClock
+        let fallbackCurfew = CurfewEngine.curfewDate(nightDate: nightDate, clock: clock, timeZone: zone, extraMinutes: row?["extension_minutes"] as? Int ?? 0)
+        return NightRecord(
+            nightDate: nightDate,
+            teenId: teen.id,
+            status: NightStatus(rawValue: row?["status"] as? String ?? "pending") ?? .pending,
+            arrivedAt: isoDate(row?["arrived_at"] as? String),
+            quietArrival: row?["quiet_arrival"] as? Bool ?? false,
+            effectiveCurfew: isoDate(row?["effective_curfew_at"] as? String) ?? fallbackCurfew,
+            nudgeSentAt: isoDate(row?["nudge_sent_at"] as? String),
+            offlineWarningSentAt: isoDate(row?["offline_warning_sent_at"] as? String),
+            graceStartedAt: isoDate(row?["grace_started_at"] as? String),
+            extensionMinutes: row?["extension_minutes"] as? Int ?? 0,
+            escalationStartedAt: nil,
+            pushSentAt: nil,
+            parent1CallAt: nil,
+            parent2CallAt: nil,
+            acknowledgedAt: nil
+        )
+    }
+
+    private static func extensionRequest(from row: [String: Any]?, teen: TeenProfile) -> ExtensionRequest? {
+        guard let row, let id = row["id"] as? String, let uuid = UUID(uuidString: id) else { return nil }
+        return ExtensionRequest(
+            id: uuid,
+            teenId: teen.id,
+            teenName: teen.displayName,
+            requestedMinutes: row["requested_minutes"] as? Int ?? 15,
+            status: row["status"] as? String ?? "pending",
+            createdAt: isoDate(row["created_at"] as? String) ?? Date()
+        )
+    }
+
+    private static func clockValue(_ value: Any?, fallback: String) -> String {
+        guard let raw = value as? String, !raw.isEmpty else { return fallback }
+        return String(raw.prefix(5))
+    }
+
+    private static func doubleValue(_ value: Any?, fallback: Double = 0) -> Double {
+        optionalDouble(value) ?? fallback
+    }
+
+    private static func optionalDouble(_ value: Any?) -> Double? {
+        if let number = value as? Double { return number }
+        if let number = value as? Int { return Double(number) }
+        if let number = value as? NSNumber { return number.doubleValue }
+        return nil
+    }
+
+    private static func isoDate(_ value: String?) -> Date? {
+        guard let value else { return nil }
+        return ISO8601DateFormatter().date(from: value) ?? ISO8601DateFormatter.fractional.date(from: value)
+    }
+}
+
+private extension ISO8601DateFormatter {
+    static let fractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
 }

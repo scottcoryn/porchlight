@@ -3,15 +3,14 @@ import SwiftUI
 struct ParentHomeView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var demo: DemoStore
-    @State private var tab = 0
 
     var body: some View {
-        TabView(selection: $tab) {
+        TabView(selection: $model.parentTab) {
             SleepReportView()
                 .preferredColorScheme(.light)
                 .tabItem { Label("Morning", systemImage: "sunrise") }
                 .tag(0)
-            TonightParentView()
+            TonightParentView(tab: $model.parentTab)
                 .preferredColorScheme(.dark)
                 .tabItem { Label("Tonight", systemImage: "moon.stars") }
                 .tag(1)
@@ -43,19 +42,22 @@ struct SleepReportView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("Sleep Report")
+                    heroBanner
+
+                    Text("Each teen")
                         .font(Theme.headlineFont)
                         .foregroundStyle(Theme.textPrimary)
-                    Text("If everyone made curfew, the night stayed quiet. This is the morning check-in.")
-                        .font(Theme.bodyFont)
-                        .foregroundStyle(Theme.textSecondary)
 
                     ForEach(rows) { row in
                         PorchCard {
                             VStack(alignment: .leading, spacing: 8) {
-                                Text(row.teenName)
-                                    .font(Theme.headlineFont)
-                                    .foregroundStyle(Theme.textPrimary)
+                                HStack {
+                                    Text(row.teenName)
+                                        .font(Theme.headlineFont)
+                                        .foregroundStyle(Theme.textPrimary)
+                                    Spacer()
+                                    StatusPill(text: row.status.label, color: statusColor(row.status))
+                                }
                                 arrivalLine(row)
                                 Text("On-time streak: \(row.streak) night\(row.streak == 1 ? "" : "s")")
                                     .font(Theme.labelFont)
@@ -64,18 +66,68 @@ struct SleepReportView: View {
                             }
                         }
                     }
+
+                    if model.demoMode {
+                        Button("Send Test Morning Notification") {
+                            Task { await model.sendDemoMorningReportNotification() }
+                        }
+                        .buttonStyle(PorchButtonStyle(filled: false))
+                        Text("Schedules a local notification 2 seconds later. Tap it to reopen this Morning Sleep Report.")
+                            .font(Theme.captionFont)
+                            .foregroundStyle(Theme.textSecondary)
+                    }
                 }
                 .padding(20)
             }
-            .background(PorchBackground())
+            .background(PorchBackground(morningGlow: true))
             .navigationTitle("Good morning")
         }
     }
 
     private var rows: [SleepReportRow] {
-        if model.demoMode { return demo.sleepReport() }
-        return (model.family?.teens ?? []).map {
-            SleepReportRow(id: $0.id, teenName: $0.displayName, arrivedAt: nil, status: .pending, streak: $0.onTimeStreak)
+        model.sleepRows()
+    }
+
+    private var hero: SleepHeroSummary {
+        SleepHeroSummary.make(from: rows)
+    }
+
+    private var heroBanner: some View {
+        PorchCard {
+            HStack(alignment: .top, spacing: 14) {
+                ZStack {
+                    Circle()
+                        .fill(heroColor.opacity(0.16))
+                        .frame(width: 52, height: 52)
+                    Image(systemName: heroIcon)
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(heroColor)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(hero.title)
+                        .font(Theme.headlineFont)
+                        .foregroundStyle(Theme.textPrimary)
+                    Text(hero.detail)
+                        .font(Theme.bodyFont)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+        }
+    }
+
+    private var heroColor: Color {
+        switch hero.kind {
+        case .allSafe: return Theme.statusSafe
+        case .summary: return Theme.statusAlert
+        case .inProgress: return Theme.accentAmber
+        }
+    }
+
+    private var heroIcon: String {
+        switch hero.kind {
+        case .allSafe: return "checkmark.circle.fill"
+        case .summary: return "moon.haze.fill"
+        case .inProgress: return "sunrise.fill"
         }
     }
 
@@ -83,17 +135,16 @@ struct SleepReportView: View {
     private func arrivalLine(_ row: SleepReportRow) -> some View {
         if let arrived = row.arrivedAt {
             HStack(spacing: 6) {
-                Text(row.status.label)
-                Text("·")
+                Text("Arrived")
                 Text(DemoStore.timeString(arrived))
                     .monospacedDigit()
             }
             .font(Theme.bodyFont)
-            .foregroundStyle(statusColor(row.status))
+            .foregroundStyle(Theme.textSecondary)
         } else {
-            Text(row.status.label)
+            Text("No arrival logged yet")
                 .font(Theme.bodyFont)
-                .foregroundStyle(statusColor(row.status))
+                .foregroundStyle(Theme.textSecondary)
         }
     }
 
@@ -114,79 +165,152 @@ struct SleepReportView: View {
 struct TonightParentView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var demo: DemoStore
+    @Binding var tab: Int
+    @State private var showAddTeen = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if model.demoMode {
-                        statusCard
-                        if let request = demo.pendingExtension, request.status == "pending" {
-                            PorchCard {
-                                VStack(alignment: .leading, spacing: 12) {
-                                    Text("\(request.teenName) asked for +15 min")
-                                        .font(Theme.bodyFont)
-                                        .foregroundStyle(Theme.textPrimary)
-                                    HStack {
-                                        Button("Approve") { demo.respondToExtension(approve: true) }
-                                            .buttonStyle(PorchButtonStyle())
-                                        Button("Decline") { demo.respondToExtension(approve: false) }
-                                            .buttonStyle(PorchButtonStyle(filled: false))
-                                    }
-                                }
-                            }
+                    HStack {
+                        Text("Tonight")
+                            .font(Theme.headlineFont)
+                            .foregroundStyle(Theme.textPrimary)
+                        Spacer()
+                        Button {
+                            showAddTeen = true
+                        } label: {
+                            Label("Add Teen", systemImage: "plus")
+                                .font(Theme.buttonFont)
                         }
-                        if demo.night.status == .escalating {
-                            Button("I'm Awake / Acknowledge") { demo.acknowledge() }
-                                .buttonStyle(PorchButtonStyle())
-                        }
-                        DemoControlsView()
-                    } else {
-                        Text("Live tonight status appears here after the family is paired and the teen app is reporting heartbeats.")
+                    }
+
+                    if model.parentTeens.isEmpty {
+                        Text("No teens are paired yet. Add a teen to start tonight's check-in.")
                             .font(Theme.bodyFont)
                             .foregroundStyle(Theme.textSecondary)
+                    } else {
+                        ForEach(model.parentTeens) { teen in
+                            teenCard(teen)
+                        }
+                    }
+
+                    if model.demoMode {
+                        DemoControlsView()
                     }
                 }
                 .padding(20)
             }
             .background(PorchBackground(nightstandGlow: true))
             .navigationTitle("Tonight")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Add Teen") { showAddTeen = true }
+                }
+            }
+            .sheet(isPresented: $showAddTeen) {
+                AddTeenView()
+            }
         }
     }
 
-    private var statusCard: some View {
-        PorchCard {
+    private func teenCard(_ teen: TeenProfile) -> some View {
+        let state = model.teenState(for: teen.id)
+        let home = model.isTeenHome(teen.id)
+        let night = state?.night
+        return PorchCard {
             VStack(alignment: .leading, spacing: 10) {
-                Text(demo.currentTeen.displayName)
-                    .font(Theme.headlineFont)
-                    .foregroundStyle(Theme.textPrimary)
+                HStack {
+                    Text(teen.displayName)
+                        .font(Theme.headlineFont)
+                        .foregroundStyle(Theme.textPrimary)
+                    Spacer()
+                    if model.activeSelectedTeenId == teen.id {
+                        StatusPill(text: "Selected", color: Theme.accentAmber)
+                    }
+                }
                 StatusPill(
-                    text: demo.isHome ? "Home" : "Away",
-                    color: demo.isHome ? Theme.statusSafe : Theme.textSecondary
+                    text: home ? "Home" : "Away",
+                    color: home ? Theme.statusSafe : Theme.textSecondary
                 )
-                Text(demo.night.status.label)
+                Text(night?.status.label ?? "Evening underway")
                     .font(Theme.bodyFont)
-                    .foregroundStyle(tonightStatusColor)
-                Text(DemoStore.timeString(demo.night.effectiveCurfew))
-                    .font(Theme.clockFont)
-                    .foregroundStyle(Theme.textPrimary)
-                    .monospacedDigit()
-                if let meters = demo.distanceMeters {
+                    .foregroundStyle(statusColor(night?.status ?? .pending))
+                if let curfew = night?.effectiveCurfew {
+                    Text(DemoStore.timeString(curfew))
+                        .font(Theme.clockFont)
+                        .foregroundStyle(Theme.textPrimary)
+                        .monospacedDigit()
+                    Text(countdownText(until: curfew, status: night?.status ?? .pending))
+                        .font(Theme.labelFont)
+                        .foregroundStyle(Theme.accentAmber)
+                        .monospacedDigit()
+                }
+                if let meters = model.teenDistanceMeters(teen.id) {
                     Text(String(format: "%.1f miles from home", meters / 1609.344))
                         .font(Theme.captionFont)
                         .foregroundStyle(Theme.textSecondary)
                         .monospacedDigit()
                 }
-                Text("Battery \(demo.heartbeat.batteryPercent ?? 0)%")
+                Text("Battery \(state?.heartbeat.batteryPercent ?? 0)%")
                     .font(Theme.captionFont)
-                    .foregroundStyle((demo.heartbeat.batteryPercent ?? 100) < 10 ? Theme.statusGrace : Theme.textSecondary)
+                    .foregroundStyle((state?.heartbeat.batteryPercent ?? 100) < 10 ? Theme.statusGrace : Theme.textSecondary)
                     .monospacedDigit()
+
+                if let request = state?.pendingExtension, request.status == "pending" {
+                    Text("\(request.teenName) asked for +15 min")
+                        .font(Theme.bodyFont)
+                        .foregroundStyle(Theme.textPrimary)
+                    HStack {
+                        Button("Approve") {
+                            Task { await model.respondToExtension(requestId: request.id.uuidString, approve: true) }
+                        }
+                        .buttonStyle(PorchButtonStyle())
+                        Button("Decline") {
+                            Task { await model.respondToExtension(requestId: request.id.uuidString, approve: false) }
+                        }
+                        .buttonStyle(PorchButtonStyle(filled: false))
+                    }
+                }
+
+                if night?.status == .escalating {
+                    Button("I'm Awake / Acknowledge") {
+                        if model.demoMode {
+                            demo.acknowledge(teenId: teen.id)
+                        } else if let nightId = state?.nightId {
+                            Task { await model.acknowledge(nightId: nightId.uuidString) }
+                        }
+                    }
+                    .buttonStyle(PorchButtonStyle())
+                }
+
+                Button("Edit \(teen.displayName)'s curfew") {
+                    if model.demoMode { demo.selectTeen(teen.id) }
+                    model.selectedTeenId = teen.id
+                    tab = 2
+                }
+                .buttonStyle(PorchButtonStyle(filled: false))
             }
+        }
+        .onTapGesture {
+            if model.demoMode { demo.selectTeen(teen.id) }
+            model.selectedTeenId = teen.id
         }
     }
 
-    private var tonightStatusColor: Color {
-        switch demo.night.status {
+    private func countdownText(until curfew: Date, status: NightStatus) -> String {
+        switch status {
+        case .graceHold: return "Grace buffer"
+        case .escalating, .missed: return "Curfew alert"
+        case .arrivedOnTime, .arrivedDuringGrace, .arrivedLate: return "Arrived"
+        default:
+            let now = model.demoMode ? demo.now : Date()
+            return "Curfew in \(CurfewEngine.countdownText(until: curfew, now: now))"
+        }
+    }
+
+    private func statusColor(_ status: NightStatus) -> Color {
+        switch status {
         case .arrivedOnTime, .arrivedDuringGrace:
             return Theme.statusSafe
         case .graceHold, .nudgeSent:

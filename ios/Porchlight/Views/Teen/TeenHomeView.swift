@@ -15,6 +15,18 @@ struct TeenHomeView: View {
                         .font(Theme.bodyFont)
                         .foregroundStyle(Theme.textSecondary)
 
+                    if model.demoMode, demo.teens.count > 1 {
+                        Picker("Preview teen", selection: Binding(
+                            get: { demo.previewTeenId },
+                            set: { demo.previewTeen($0) }
+                        )) {
+                            ForEach(demo.teens) { teen in
+                                Text(teen.displayName).tag(teen.id)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+
                     PorchCard {
                         VStack(alignment: .leading, spacing: 12) {
                             StatusPill(
@@ -63,7 +75,7 @@ struct TeenHomeView: View {
                     }
 
                     if model.demoMode {
-                        DemoControlsView()
+                        DemoControlsView(teenId: demo.previewTeenId)
                         Button("Switch to Parent Mode") {
                             model.signInDemo(role: .parent)
                         }
@@ -83,8 +95,18 @@ struct TeenHomeView: View {
         .tint(Theme.accentAmber)
     }
 
+    private var previewTeenId: UUID? {
+        if model.demoMode { return demo.previewTeenId }
+        return SessionStore.userId.flatMap(UUID.init(uuidString:)) ?? model.parentTeens.first?.id
+    }
+
+    private var previewState: TeenNightState? {
+        guard let previewTeenId else { return nil }
+        return model.teenState(for: previewTeenId)
+    }
+
     private var isHome: Bool {
-        if model.demoMode { return demo.isHome }
+        if model.demoMode, let previewTeenId { return demo.isHome(previewTeenId) }
         return model.location.lastSample.flatMap {
             guard let family = model.family else { return false }
             return CurfewEngine.isHome(sample: $0, home: family.home, radius: family.geofenceRadiusM)
@@ -92,36 +114,36 @@ struct TeenHomeView: View {
     }
 
     private var countdown: String {
-        if model.demoMode {
-            return CurfewEngine.countdownText(until: demo.night.effectiveCurfew, now: demo.now)
-        }
-        return "—"
+        guard let curfew = previewState?.night.effectiveCurfew else { return "—" }
+        let now = model.demoMode ? demo.now : Date()
+        return CurfewEngine.countdownText(until: curfew, now: now)
     }
 
     private var curfewClock: String {
-        if model.demoMode {
-            return DemoStore.timeString(demo.night.effectiveCurfew)
-        }
-        return "Curfew"
+        guard let curfew = previewState?.night.effectiveCurfew else { return "Curfew" }
+        return DemoStore.timeString(curfew)
     }
 
     private var streak: Int {
-        model.demoMode ? demo.currentTeen.onTimeStreak : (model.family?.teens.first?.onTimeStreak ?? 0)
+        if model.demoMode { return demo.previewTeen.onTimeStreak }
+        return model.parentTeens.first { $0.id == previewTeenId }?.onTimeStreak ?? 0
     }
 
     private var milesAway: Double? {
-        if model.demoMode, let meters = demo.distanceMeters { return meters / 1609.344 }
+        if model.demoMode, let previewTeenId, let meters = demo.distanceMeters(for: previewTeenId) {
+            return meters / 1609.344
+        }
         if let meters = model.location.distanceToHome { return meters / 1609.344 }
         return nil
     }
 
     private var showNudge: Bool {
-        model.demoMode && demo.night.nudgeSentAt != nil && !demo.isHome
+        model.demoMode && previewState?.night.nudgeSentAt != nil && !isHome
     }
 
     private func requestExtension() {
         if model.demoMode {
-            demo.requestExtension()
+            demo.requestExtension(teenId: demo.previewTeenId)
             return
         }
         Task { _ = try? await APIClient.shared.invoke("request-extension") }
@@ -129,7 +151,7 @@ struct TeenHomeView: View {
 
     private func markOnMyWay() {
         if model.demoMode {
-            demo.events.insert("Maya tapped On my way.", at: 0)
+            demo.events.insert("\(demo.previewTeen.displayName) tapped On my way.", at: 0)
         }
     }
 }

@@ -25,6 +25,7 @@ enum Theme {
 
 struct PorchBackground: View {
     var nightstandGlow: Bool = false
+    var morningGlow: Bool = false
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -35,6 +36,16 @@ struct PorchBackground: View {
                     center: .top,
                     startRadius: 20,
                     endRadius: 280
+                )
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+            }
+            if morningGlow {
+                RadialGradient(
+                    colors: [Theme.statusSafe.opacity(0.18), Theme.accentAmber.opacity(0.10), Theme.bgCanvas.opacity(0)],
+                    center: .top,
+                    startRadius: 16,
+                    endRadius: 260
                 )
                 .ignoresSafeArea()
                 .allowsHitTesting(false)

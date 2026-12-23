@@ -3,6 +3,7 @@ import SwiftUI
 struct DemoControlsView: View {
     @EnvironmentObject private var demo: DemoStore
     @EnvironmentObject private var model: AppModel
+    var teenId: UUID? = nil
 
     var body: some View {
         PorchCard {
@@ -10,13 +11,31 @@ struct DemoControlsView: View {
                 Text("Simulator controls")
                     .font(Theme.buttonFont)
                     .foregroundStyle(Theme.textPrimary)
-                Text("These buttons drive the same curfew rules as the backend, without Supabase or Twilio.")
+                Text(controlCaption)
                     .font(Theme.captionFont)
                     .foregroundStyle(Theme.textSecondary)
 
+                if demo.role == .parent {
+                    Picker("Teen", selection: Binding(
+                        get: { teenId ?? demo.selectedTeenId },
+                        set: { demo.selectTeen($0) }
+                    )) {
+                        ForEach(demo.teens) { teen in
+                            Text(teen.displayName).tag(teen.id)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+
                 ForEach(DemoScenario.allCases) { scenario in
-                    Button(scenario.title) { demo.run(scenario) }
-                        .buttonStyle(PorchButtonStyle(filled: scenario != .idle))
+                    Button(scenario.title) {
+                        if scenario == .allHomeOnTime || scenario == .idle {
+                            demo.run(scenario)
+                        } else {
+                            demo.run(scenario, teenId: targetTeenId)
+                        }
+                    }
+                    .buttonStyle(PorchButtonStyle(filled: scenario != .idle))
                 }
 
                 Button(demo.role == .parent ? "Switch to Teen Mode" : "Switch to Parent Mode") {
@@ -35,5 +54,14 @@ struct DemoControlsView: View {
                 }
             }
         }
+    }
+
+    private var targetTeenId: UUID {
+        teenId ?? (demo.role == .teen ? demo.previewTeenId : demo.selectedTeenId)
+    }
+
+    private var controlCaption: String {
+        let name = demo.teen(targetTeenId)?.displayName ?? "the selected teen"
+        return "Scenarios run for \(name), except Reset evening and All Home On Time."
     }
 }

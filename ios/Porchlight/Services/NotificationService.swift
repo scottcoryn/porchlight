@@ -8,6 +8,7 @@ final class NotificationService: NSObject, ObservableObject, UNUserNotificationC
     @Published var deviceToken: String?
     var onAcknowledge: ((String) -> Void)?
     var onExtensionResponse: ((String, Bool) -> Void)?
+    var onOpenMorningReport: (() -> Void)?
 
     func configure() {
         let center = UNUserNotificationCenter.current()
@@ -17,8 +18,25 @@ final class NotificationService: NSObject, ObservableObject, UNUserNotificationC
         let decline = UNNotificationAction(identifier: "DECLINE_EXTENSION", title: "Decline", options: [.destructive])
         center.setNotificationCategories([
             UNNotificationCategory(identifier: "CURFEW_MISSED", actions: [awake], intentIdentifiers: []),
-            UNNotificationCategory(identifier: "EXTENSION_REQUEST", actions: [approve, decline], intentIdentifiers: [])
+            UNNotificationCategory(identifier: "EXTENSION_REQUEST", actions: [approve, decline], intentIdentifiers: []),
+            UNNotificationCategory(identifier: "morning_report", actions: [], intentIdentifiers: [])
         ])
+    }
+
+    func scheduleDemoMorningReport(title: String, body: String, nightDate: String) async {
+        await requestAuthorization()
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        content.categoryIdentifier = "morning_report"
+        content.userInfo = [
+            "type": "morning_report",
+            "night_date": nightDate
+        ]
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 2, repeats: false)
+        let request = UNNotificationRequest(identifier: "porchlight.demo.morning-report", content: content, trigger: trigger)
+        try? await UNUserNotificationCenter.current().add(request)
     }
 
     func requestAuthorization() async {
@@ -41,6 +59,12 @@ final class NotificationService: NSObject, ObservableObject, UNUserNotificationC
         didReceive response: UNNotificationResponse
     ) async {
         let info = response.notification.request.content.userInfo
+        let type = info["type"] as? String
+        let category = response.notification.request.content.categoryIdentifier
+        if type == "morning_report" || category == "morning_report" {
+            onOpenMorningReport?()
+            return
+        }
         switch response.actionIdentifier {
         case "ACKNOWLEDGE":
             if let nightId = info["night_id"] as? String { onAcknowledge?(nightId) }

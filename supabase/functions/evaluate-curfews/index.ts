@@ -1,6 +1,7 @@
 import { handleCors, jsonResponse } from "../_shared/cors.ts";
 import { serviceClient } from "../_shared/supabase.ts";
 import { evaluateAndPersist } from "./evaluate.ts";
+import { dispatchMorningReports } from "./morning.ts";
 
 Deno.serve(async (req) => {
   const cors = handleCors(req);
@@ -24,5 +25,11 @@ Deno.serve(async (req) => {
       evaluation: await evaluateAndPersist(admin, teen.user_id, now),
     });
   }
-  return jsonResponse({ evaluated: results.length, results });
+  let morning: { sent: number; skipped: number } | { error: string } = { sent: 0, skipped: 0 };
+  try {
+    morning = await dispatchMorningReports(admin, now);
+  } catch (error) {
+    morning = { error: String(error) };
+  }
+  return jsonResponse({ evaluated: results.length, results, morning });
 });

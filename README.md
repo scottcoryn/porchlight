@@ -8,13 +8,13 @@ This repository is a native iOS + Supabase monorepo. It is not a web app.
 
 ## What V1 includes
 
-1. Family pairing with Parent Mode and Teen Mode, Sign in with Apple or email, home geofence, and a 6-character invite code.
-2. Teen background location with `CLCircularRegion` monitoring, significant location changes, and a respectful Teen Mode UI (countdown, Home/Away, streak).
+1. Family pairing with Parent Mode and Teen Mode, Sign in with Apple or email, home geofence, and a 6-character invite code. A family can include multiple teens.
+2. Teen background location with `CLCircularRegion` monitoring, significant location changes, and a respectful Teen Mode UI (countdown, Home/Away, streak). Demo Mode can preview each teen.
 3. Per-teen weeknight and weekend curfews, plus a Tonight Only override that expires the next night.
 4. A 15-minute pre-curfew nudge and a 1-tap **Request +15 min** flow for parents to approve or decline.
 5. A configurable 5-to-10 minute heading-home grace buffer when the teen is within 1 mile of home and moving toward home.
 6. Low-battery, location-off, and stale-heartbeat warnings to parents before bedtime.
-7. A quiet Morning Sleep Report with arrival time and on-time streak.
+7. A quiet Morning Sleep Report with a hero summary, plus each teen's arrival time, status, and on-time streak. Parents can optionally receive a morning report push (default on, default 7:00 AM).
 8. Escalating wake-up: parent push with **I'm Awake**, Twilio call to Parent 1 with **Press 1**, then Parent 2 if needed. Includes Emergency Bypass contact-card setup and a test call.
 9. StoreKit 2 family subscription: **$4.99/month** or **$39.99/year**, 14-day free trial.
 
@@ -52,7 +52,8 @@ In Xcode:
 2. Confirm the StoreKit configuration is `Porchlight.storekit` (Edit Scheme → Run → Options).
 3. Run on an iPhone simulator.
 4. Leave **Demo / Preview Mode** on.
-5. Enter Parent Mode or Teen Mode and use the simulator controls to try on-time arrival, grace buffer, missed curfew, and low battery.
+5. Enter Parent Mode or Teen Mode. Demo Mode seeds Maya and Noah with different curfews. Use the simulator controls to try on-time arrival, All Home On Time, grace buffer, missed curfew, and low battery.
+6. On the Morning Sleep Report, tap **Send Test Morning Notification**, wait 2 seconds, then tap the banner to jump back to that report. Parent Settings has the **Morning Report Notification** toggle and delivery time.
 
 Demo Mode does not need Supabase, Twilio, or APNs.
 
@@ -68,6 +69,8 @@ supabase login
 supabase link --project-ref YOUR_PROJECT_REF
 supabase db push
 ```
+
+   This also applies additive migrations such as `20261223150000_morning_report.sql`.
 
 4. In Authentication → Providers, enable **Email** and **Apple**.
 5. Copy the project URL and anon key into `ios/Porchlight/Resources/Config.plist`.
@@ -106,7 +109,7 @@ supabase secrets set \
 
 `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically in the hosted Edge Function environment.
 
-8. Schedule curfew evaluation every minute. In the SQL editor:
+8. Schedule curfew evaluation every minute. The same `evaluate-curfews` job also sends each parent's optional morning report push once per night after their chosen time. In the SQL editor:
 
 ```sql
 select cron.schedule(

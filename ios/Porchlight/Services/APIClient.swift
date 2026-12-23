@@ -60,6 +60,45 @@ final class APIClient {
         return try JSONSerialization.jsonObject(with: data)
     }
 
+    func restPatch(_ path: String, body: [String: Any]) async throws {
+        var request = URLRequest(url: AppConfig.supabaseURL.appending(path: "rest/v1/\(path)"))
+        request.httpMethod = "PATCH"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(AppConfig.supabaseAnonKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(SessionStore.accessToken ?? AppConfig.supabaseAnonKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("return=minimal", forHTTPHeaderField: "Prefer")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (_, response) = try await URLSession.shared.data(for: request)
+        if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
+            throw APIError.message("Could not save curfew changes")
+        }
+    }
+
+    func restDelete(_ path: String) async throws {
+        var request = URLRequest(url: AppConfig.supabaseURL.appending(path: "rest/v1/\(path)"))
+        request.httpMethod = "DELETE"
+        request.setValue(AppConfig.supabaseAnonKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(SessionStore.accessToken ?? AppConfig.supabaseAnonKey)", forHTTPHeaderField: "Authorization")
+        let (_, response) = try await URLSession.shared.data(for: request)
+        if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
+            throw APIError.message("Could not clear tonight's override")
+        }
+    }
+
+    func restUpsert(_ path: String, body: [String: Any]) async throws {
+        var request = URLRequest(url: AppConfig.supabaseURL.appending(path: "rest/v1/\(path)"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(AppConfig.supabaseAnonKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(SessionStore.accessToken ?? AppConfig.supabaseAnonKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("resolution=merge-duplicates,return=minimal", forHTTPHeaderField: "Prefer")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (_, response) = try await URLSession.shared.data(for: request)
+        if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
+            throw APIError.message("Could not save tonight's override")
+        }
+    }
+
     private func auth(path: String, body: [String: Any]) async throws -> (token: String, userId: String) {
         var request = URLRequest(url: AppConfig.supabaseURL.appending(path: "auth/v1/\(path)"))
         request.httpMethod = "POST"
