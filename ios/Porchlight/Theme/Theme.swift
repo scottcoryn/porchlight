@@ -13,8 +13,8 @@ enum Theme {
     static let duskBlue = PorchlightColor.duskBlue
     static let midnightPorch = PorchlightColor.midnightPorch
 
-    /// Filled amber buttons use `textPrimary` so Light Mode stays readable on `#D98218`.
-    static let onAccent = PorchlightColor.textPrimary
+    /// Filled amber buttons use midnight ink so `#FFB84D` CTAs stay high-contrast.
+    static let onAccent = PorchlightColor.onAccent
 
     static let titleFont = Font.system(.largeTitle, design: .rounded).weight(.semibold)
     static let headlineFont = Font.system(.title2, design: .rounded).weight(.semibold)
@@ -22,7 +22,7 @@ enum Theme {
     static let bodyFont = Font.system(.body, design: .default)
     static let labelFont = Font.system(.subheadline, design: .default)
     static let captionFont = Font.system(.caption, design: .default)
-    static let buttonFont = Font.system(.headline, design: .default)
+    static let buttonFont = Font.system(.headline, design: .default).weight(.semibold)
 }
 
 struct PorchBackground: View {
@@ -164,6 +164,7 @@ struct PorchButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(Theme.buttonFont)
+            .fontWeight(.semibold)
             .foregroundStyle(filled ? Theme.onAccent : Theme.accentAmber)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
@@ -260,42 +261,46 @@ struct PorchlightCountdownRing: View {
                 .frame(width: size, height: size)
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.6), value: clampedProgress)
             tipDot
-            VStack(spacing: subject.isEmpty ? 2 : 1) {
+            VStack(spacing: 0) {
                 if !subject.isEmpty {
                     Text(subject)
-                        .font(.system(.caption2, weight: .semibold))
-                        .tracking(1.6)
+                        .font(.system(size: 10, weight: .semibold))
+                        .tracking(1.4)
                         .foregroundStyle(Color(hex: 0xF4F1EA))
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
+                        .padding(.bottom, 1)
                 }
                 Text(eyebrow)
-                    .font(.system(.caption, weight: .semibold))
-                    .tracking(1.2)
+                    .font(.system(size: 11, weight: .semibold))
+                    .tracking(1.1)
                     .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 Text(value)
-                    .font(.system(size: size * (subject.isEmpty ? 0.22 : 0.20), weight: .semibold, design: .rounded))
+                    .font(.system(size: size * 0.175, weight: .semibold, design: .rounded))
                     .foregroundStyle(Theme.textPrimary)
                     .monospacedDigit()
                     .tracking(-0.5)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+                    .padding(.top, 1)
                 if !unit.isEmpty {
                     Text(unit)
-                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
                         .foregroundStyle(Theme.textSecondary)
                         .lineLimit(1)
                 }
                 Text(caption)
-                    .font(Theme.captionFont)
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Theme.textSecondary)
                     .monospacedDigit()
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .minimumScaleFactor(0.75)
+                    .padding(.top, 2)
             }
-            .padding(.horizontal, lineWidth + 10)
+            .padding(.horizontal, lineWidth + 16)
+            .padding(.vertical, lineWidth + 10)
         }
         .frame(width: size, height: size)
         .background(

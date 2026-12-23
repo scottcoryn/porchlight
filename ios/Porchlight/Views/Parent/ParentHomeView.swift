@@ -347,8 +347,8 @@ struct TonightParentView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
 
-                    liveActivityCard
                     teenStatusCard
+                    liveActivityCard
                     metricTiles
 
                     if model.parentTeens.contains(where: {
@@ -743,31 +743,43 @@ struct TonightParentView: View {
     }
 
     private var liveActivityCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Lock Screen Live Activity")
-                .font(.system(.headline, design: .rounded, weight: .semibold))
-                .foregroundStyle(Theme.textPrimary)
-                .lineLimit(1)
-            Text("Show tonight's curfew, countdown, and home on the Lock Screen and Dynamic Island.")
-                .font(Theme.captionFont)
-                .foregroundStyle(Theme.textSecondary)
-            Button(model.liveActivity.isActive ? "End Live Activity" : "Start Live Activity") {
-                Task {
-                    if model.liveActivity.isActive {
-                        await model.endLiveActivity()
-                    } else {
-                        await model.startLiveActivity()
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Live Activity")
+                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                    Text("Lock Screen & Dynamic Island")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Button(model.liveActivity.isActive ? "Stop" : "Start") {
+                    Task {
+                        if model.liveActivity.isActive {
+                            await model.endLiveActivity()
+                        } else {
+                            await model.startLiveActivity()
+                        }
                     }
                 }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.onAccent)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(Theme.accentAmber, in: Capsule())
+                .buttonStyle(.plain)
+                .accessibilityLabel(model.liveActivity.isActive ? "Stop Live Activity" : "Start Live Activity")
             }
-            .buttonStyle(PorchButtonStyle(filled: !model.liveActivity.isActive))
             if let error = model.liveActivity.lastError {
                 Text(error)
                     .font(Theme.captionFont)
                     .foregroundStyle(Theme.statusAlert)
             }
         }
-        .twilightGlassCard()
+        .twilightGlassCard(padding: 14)
     }
 
     private var acknowledgeButtons: some View {

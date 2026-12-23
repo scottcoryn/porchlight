@@ -4,8 +4,11 @@ import UIKit
 /// Locked visual tokens for Porchlight (Personal iOS project).
 /// Matches Designer Bot's final Light + Dark palette.
 public enum PorchlightColor {
-    /// Primary brand glow & CTA fill. On light screens, pair with `textPrimary` rather than white text.
+    /// Primary brand glow & CTA fill. Pair with `onAccent` midnight ink, never white text.
     public static let accentAmber = Color.dynamic(light: 0xD98218, dark: 0xFFB84D)
+
+    /// Deep midnight ink for labels on filled amber buttons.
+    public static let onAccent = Color.dynamic(light: 0x162033, dark: 0x0E1525)
 
     /// Root screen canvas (Morning Linen in Light, Midnight Porch in Dark).
     public static let bgCanvas = Color.dynamic(light: 0xF9F7F3, dark: 0x0E1525)
