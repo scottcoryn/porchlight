@@ -9,8 +9,8 @@ enum SessionStore {
         set("user_id", userId)
     }
 
-    static var accessToken: String? { get("access_token") }
-    static var userId: String? { get("user_id") }
+    static var accessToken: String? { read("access_token") }
+    static var userId: String? { read("user_id") }
 
     static func clear() {
         delete("access_token")
@@ -29,7 +29,7 @@ enum SessionStore {
         SecItemAdd(query as CFDictionary, nil)
     }
 
-    private static func get(_ account: String) -> String? {
+    private static func read(_ account: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
