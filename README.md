@@ -137,9 +137,10 @@ Enable the `pg_cron` and `pg_net` extensions first if the project does not alrea
 1. Create a Twilio account and buy a voice-capable number.
 2. Put the Account SID, Auth Token, and number in the secrets above.
 3. `TWILIO_VOICE_WEBHOOK_BASE` must be the public Functions URL with no trailing slash.
-4. The `twilio-voice` function returns TwiML that says which teen missed curfew, last known distance/time, and **Press 1 to acknowledge**.
-5. `twilio-status` records no-answer / busy / completed so Parent 2 can be called next.
-6. Parents must save the Twilio number as a contact and enable Emergency Bypass. Wake-up setup opens a prefilled Porchlight contact so the parent can tap Save.
+4. The `twilio-voice` function returns TwiML that says which teen missed curfew, last known distance/time, and **Press 1 to acknowledge**. Gather callbacks use `TWILIO_VOICE_WEBHOOK_BASE` so the action URL stays HTTPS.
+5. `twilio-status` records no-answer / busy / completed so Parent 2 can be called next. If answering-machine detection reports voicemail, Porchlight hangs up and retries that parent up to 3 calls total, and never retries after acknowledgement.
+6. Apply `supabase/migrations/20261224200000_voicemail_retry.sql` and redeploy `twilio-voice`, `twilio-status`, and `evaluate-curfews` before relying on voicemail retries.
+7. Parents must save the Twilio number as a contact and enable Emergency Bypass. Wake-up setup opens a prefilled Porchlight contact so the parent can tap Save.
 
 US A2P / voice compliance still applies to your Twilio account. Use a real parent phone number in E.164 format (`+1…`).
 
@@ -195,7 +196,7 @@ cd supabase
 deno test --allow-read tests
 ```
 
-The suite covers on-time quiet logging, the pre-curfew nudge, heading-home grace, missed-curfew escalation to Parent 1 then Parent 2, acknowledgement, low-battery / offline / location-off warnings, per-teen home and sleepover resolution, caregiver routing, curfew-window privacy mode, and leave-after-arrival wake-ups.
+The suite covers on-time quiet logging, the pre-curfew nudge, heading-home grace, missed-curfew escalation to Parent 1 then Parent 2, acknowledgement, low-battery / offline / location-off warnings, per-teen home and sleepover resolution, caregiver routing, curfew-window privacy mode, leave-after-arrival wake-ups, and voicemail hangup retries.
 
 ## What you still need to plug in
 

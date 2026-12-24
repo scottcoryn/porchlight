@@ -366,20 +366,52 @@ export async function evaluateAndPersist(
 
     if (action.type === "call_parent1" || action.type === "call_parent2") {
       const slot = action.type === "call_parent1" ? 1 : 2;
+      if (slot === 2) {
+        const { data: escalation } = await admin
+          .from("escalations")
+          .select("parent1_retry_open, acknowledged_at")
+          .eq("night_id", nightId)
+          .maybeSingle();
+        if (escalation?.parent1_retry_open || escalation?.acknowledged_at) continue;
+      }
       const caregiver = slot === 1 ? loaded.route.parent1 : loaded.route.parent2;
       const parent = parents.find((p) => p.parent_slot === slot) ?? parents[slot - 1];
       const phone = caregiver?.phoneE164 ?? parent?.phone_e164 ?? null;
       let sid: string | null = null;
       if (phone) {
+        await admin.from("voice_call_attempts").upsert({
+          night_id: nightId,
+          parent_slot: slot,
+          attempt: 1,
+        }, { onConflict: "night_id,parent_slot,attempt" });
         sid = await placeVoiceCall({
           to: phone,
           nightId,
           parentSlot: slot,
+          attempt: 1,
         });
+        if (sid) {
+          await admin
+            .from("voice_call_attempts")
+            .update({ call_sid: sid })
+            .eq("night_id", nightId)
+            .eq("parent_slot", slot)
+            .eq("attempt", 1);
+        }
       }
       const patch = slot === 1
-        ? { parent1_call_at: now.toISOString(), parent1_call_sid: sid }
-        : { parent2_call_at: now.toISOString(), parent2_call_sid: sid };
+        ? {
+          parent1_call_at: now.toISOString(),
+          parent1_call_sid: sid,
+          parent1_call_attempts: 1,
+          parent1_retry_open: false,
+        }
+        : {
+          parent2_call_at: now.toISOString(),
+          parent2_call_sid: sid,
+          parent2_call_attempts: 1,
+          parent2_retry_open: false,
+        };
       await admin.from("escalations").upsert({ night_id: nightId, ...patch });
     }
 

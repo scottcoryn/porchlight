@@ -2,6 +2,7 @@ export async function placeVoiceCall(input: {
   to: string;
   nightId: string;
   parentSlot: 1 | 2;
+  attempt?: number;
 }): Promise<string | null> {
   const sid = Deno.env.get("TWILIO_ACCOUNT_SID");
   const token = Deno.env.get("TWILIO_AUTH_TOKEN");
@@ -12,10 +13,11 @@ export async function placeVoiceCall(input: {
     return null;
   }
 
+  const attempt = input.attempt ?? 1;
   const voiceUrl =
-    `${base}/twilio-voice?night_id=${encodeURIComponent(input.nightId)}&parent_slot=${input.parentSlot}`;
+    `${base}/twilio-voice?night_id=${encodeURIComponent(input.nightId)}&parent_slot=${input.parentSlot}&attempt=${attempt}`;
   const statusUrl =
-    `${base}/twilio-status?night_id=${encodeURIComponent(input.nightId)}&parent_slot=${input.parentSlot}`;
+    `${base}/twilio-status?night_id=${encodeURIComponent(input.nightId)}&parent_slot=${input.parentSlot}&attempt=${attempt}`;
 
   const body = new URLSearchParams({
     To: input.to,
@@ -24,6 +26,7 @@ export async function placeVoiceCall(input: {
     StatusCallback: statusUrl,
     StatusCallbackEvent: "completed",
     Timeout: "25",
+    MachineDetection: "Enable",
   });
 
   const response = await fetch(
