@@ -21,6 +21,7 @@ struct SettingsView: View {
             morningPrefsReady = false
             loadMorningPrefs()
             model.liveActivity.refreshState()
+            model.liveActivity.clearTransientError()
             DispatchQueue.main.async { morningPrefsReady = true }
         }
     }

@@ -61,11 +61,15 @@ struct AddHomeView: View {
             errorText = "Enter a street address."
             return
         }
+        if !AddressGeocoder.looksLikeStreetAddress(trimmedAddress) {
+            errorText = AddressGeocoder.failureMessage
+            return
+        }
         busy = true
         defer { busy = false }
         do {
-            let coordinate = try await AddressGeocoder.coordinate(for: trimmedAddress)
-            await model.addHome(label: trimmedLabel, address: trimmedAddress, coordinate: coordinate)
+            let resolved = try await AddressGeocoder.resolve(trimmedAddress)
+            await model.addHome(label: trimmedLabel, address: resolved.formattedAddress, coordinate: resolved.coordinate)
             dismiss()
         } catch {
             errorText = AddressGeocoder.failureMessage

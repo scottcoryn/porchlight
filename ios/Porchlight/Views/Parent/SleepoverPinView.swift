@@ -30,7 +30,7 @@ struct SleepoverPinView: View {
                                 .foregroundStyle(Theme.statusAlert)
                         }
                     }
-                    Button(busy ? "Saving pin…" : "Drop sleepover pin") {
+                    Button(busy ? "Looking up address…" : "Drop sleepover pin") {
                         Task { await save() }
                     }
                     .buttonStyle(PorchButtonStyle())
@@ -68,15 +68,19 @@ struct SleepoverPinView: View {
             errorText = "Enter a street address."
             return
         }
+        if !AddressGeocoder.looksLikeStreetAddress(trimmedAddress) {
+            errorText = AddressGeocoder.failureMessage
+            return
+        }
         busy = true
         defer { busy = false }
         do {
-            let coordinate = try await AddressGeocoder.coordinate(for: trimmedAddress)
+            let resolved = try await AddressGeocoder.resolve(trimmedAddress)
             await model.saveSleepover(
                 teenId: teenId,
                 label: trimmedLabel,
-                address: trimmedAddress,
-                coordinate: coordinate
+                address: resolved.formattedAddress,
+                coordinate: resolved.coordinate
             )
             dismiss()
         } catch {

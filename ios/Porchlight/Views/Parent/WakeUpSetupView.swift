@@ -3,9 +3,8 @@ import UIKit
 
 struct WakeUpSetupView: View {
     @EnvironmentObject private var model: AppModel
-    @State private var shareURL: URL?
     @State private var testMessage: String?
-    @State private var showShare = false
+    @State private var exportError: String?
 
     var body: some View {
         NavigationStack {
@@ -33,10 +32,15 @@ struct WakeUpSetupView: View {
                     }
 
                     Button("Export Porchlight contact card") {
-                        shareURL = try? ContactCardExporter.writeTemporaryCard(phoneNumber: alertNumber)
-                        showShare = shareURL != nil
+                        exportContactCard()
                     }
                     .buttonStyle(PorchButtonStyle())
+
+                    if let exportError {
+                        Text(exportError)
+                            .font(Theme.captionFont)
+                            .foregroundStyle(Theme.statusAlert)
+                    }
 
                     if model.contactExported {
                         Text("Contact card saved.")
@@ -70,15 +74,6 @@ struct WakeUpSetupView: View {
             }
             .background(TwilightCanvas())
             .navigationTitle("Emergency Bypass")
-            .sheet(isPresented: $showShare) {
-                if let shareURL {
-                    ShareSheet(items: [shareURL]) { completed in
-                        if completed {
-                            model.markContactExported()
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -96,6 +91,20 @@ struct WakeUpSetupView: View {
             Text(text)
                 .font(Theme.bodyFont)
                 .foregroundStyle(Theme.textPrimary)
+        }
+    }
+
+    private func exportContactCard() {
+        exportError = nil
+        do {
+            let fileURL = try ContactCardExporter.writeTemporaryCard(phoneNumber: alertNumber)
+            ActivitySharePresenter.present(items: [fileURL]) { completed in
+                if completed {
+                    model.markContactExported()
+                }
+            }
+        } catch {
+            exportError = error.localizedDescription
         }
     }
 

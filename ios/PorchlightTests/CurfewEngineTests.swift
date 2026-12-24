@@ -9,6 +9,13 @@ final class CurfewEngineTests: XCTestCase {
         XCTAssertFalse(CurfewEngine.isWeekendNight("2026-12-23", timeZone: zone))
     }
 
+    func testStreetAddressPrecheckRejectsFuzzyNonStreetInput() {
+        XCTAssertFalse(AddressGeocoder.looksLikeStreetAddress("Not an address"))
+        XCTAssertFalse(AddressGeocoder.looksLikeStreetAddress("Mom's House"))
+        XCTAssertTrue(AddressGeocoder.looksLikeStreetAddress("123 Main St, South Bend, IN"))
+        XCTAssertTrue(AddressGeocoder.looksLikeStreetAddress("9 Oak Court"))
+    }
+
     func testHomeGeofenceUsesConfiguredRadius() {
         let home = Coordinate(lat: 37.7749, lng: -122.4194)
         let sample = HeartbeatSample(

@@ -10,7 +10,7 @@ settings:
     SWIFT_VERSION: "5.9"
     TARGETED_DEVICE_FAMILY: "1"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
-    CURRENT_PROJECT_VERSION: 8
+    CURRENT_PROJECT_VERSION: 9
     MARKETING_VERSION: 1.0.0
 targets:
   Porchlight:
@@ -50,15 +50,45 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: false
         MARKETING_VERSION: 1.0.0
-        CURRENT_PROJECT_VERSION: 8
+        CURRENT_PROJECT_VERSION: 9
         TARGETED_DEVICE_FAMILY: "1"
     info:
       path: Porchlight/Resources/Info.plist
       properties:
+        CFBundleDevelopmentRegion: en
+        CFBundleDisplayName: Porchlight
+        CFBundleExecutable: $(EXECUTABLE_NAME)
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleInfoDictionaryVersion: "6.0"
+        CFBundleName: $(PRODUCT_NAME)
+        CFBundlePackageType: APPL
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIRequiresFullScreen: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIBackgroundModes:
+          - location
+          - remote-notification
+          - fetch
+        NSLocationWhenInUseUsageDescription: Porchlight uses your location to know when you arrive home for tonight’s curfew.
+        NSLocationAlwaysAndWhenInUseUsageDescription: Porchlight needs background location so a quiet arrival can be logged even when the app is closed. Parents are not shown a live map.
+        NSLocationAlwaysUsageDescription: Porchlight needs background location so a quiet arrival can be logged even when the app is closed.
+        UIRequiredDeviceCapabilities:
+          - arm64
         CFBundleURLTypes:
           - CFBundleURLName: com.scottcoryn.porchlight
             CFBundleURLSchemes:
               - porchlight
+        ITSAppUsesNonExemptEncryption: false
+        NSSupportsLiveActivities: true
     dependencies:
       - target: PorchlightWidgets
         embed: true
@@ -92,7 +122,7 @@ targets:
         INFOPLIST_FILE: PorchlightWidgets/Info.plist
         GENERATE_INFOPLIST_FILE: false
         MARKETING_VERSION: 1.0.0
-        CURRENT_PROJECT_VERSION: 8
+        CURRENT_PROJECT_VERSION: 9
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         SKIP_INSTALL: true

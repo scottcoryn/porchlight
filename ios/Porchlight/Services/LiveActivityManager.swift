@@ -16,6 +16,13 @@ final class LiveActivityManager: ObservableObject {
     func refreshState() {
         activity = Activity<PorchlightCurfewAttributes>.activities.first
         isActive = activity != nil
+        if isActive {
+            lastError = nil
+        }
+    }
+
+    func clearTransientError() {
+        lastError = nil
     }
 
     func start(
@@ -46,6 +53,7 @@ final class LiveActivityManager: ObservableObject {
                 pushType: nil
             )
             isActive = true
+            lastError = nil
         } catch {
             lastError = error.localizedDescription
             isActive = false

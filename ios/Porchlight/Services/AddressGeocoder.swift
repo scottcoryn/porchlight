@@ -1,12 +1,26 @@
 import CoreLocation
 import Foundation
 
-enum AddressGeocoder {
-    static let failureMessage = "Couldn't find that address. Enter a full street address, city, and state."
+struct ResolvedStreetAddress {
+    var formattedAddress: String
+    var coordinate: Coordinate
+}
 
-    static func coordinate(for address: String) async throws -> Coordinate {
+enum AddressGeocoder {
+    static let failureMessage = "Couldn't find that street address. Enter a full street address, city, and state (for example, 123 Main St, South Bend, IN)."
+
+    static func looksLikeStreetAddress(_ address: String) -> Bool {
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
+        guard trimmed.rangeOfCharacter(from: .decimalDigits) != nil else { return false }
+        let words = trimmed
+            .split { $0.isWhitespace || $0 == "," }
+            .filter { !$0.isEmpty }
+        return words.count >= 2
+    }
+
+    static func resolve(_ address: String) async throws -> ResolvedStreetAddress {
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard looksLikeStreetAddress(trimmed) else {
             throw APIError.message(failureMessage)
         }
         let placemarks: [CLPlacemark]
@@ -16,28 +30,50 @@ enum AddressGeocoder {
             throw APIError.message(failureMessage)
         }
         guard let placemark = placemarks.first,
-              let location = placemark.location,
-              CLLocationCoordinate2DIsValid(location.coordinate),
-              hasRealPlace(placemark)
+              isStreetLevel(placemark),
+              let location = placemark.location
         else {
             throw APIError.message(failureMessage)
         }
-        return Coordinate(lat: location.coordinate.latitude, lng: location.coordinate.longitude)
+        return ResolvedStreetAddress(
+            formattedAddress: formattedAddress(from: placemark, fallback: trimmed),
+            coordinate: Coordinate(lat: location.coordinate.latitude, lng: location.coordinate.longitude)
+        )
     }
 
-    private static func hasRealPlace(_ placemark: CLPlacemark) -> Bool {
-        let parts = [
-            placemark.thoroughfare,
-            placemark.subThoroughfare,
-            placemark.locality,
-            placemark.subLocality,
-            placemark.administrativeArea,
-            placemark.postalCode,
-            placemark.name
-        ]
-        return parts.contains { value in
-            !(value ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    static func coordinate(for address: String) async throws -> Coordinate {
+        try await resolve(address).coordinate
+    }
+
+    static func isStreetLevel(_ placemark: CLPlacemark) -> Bool {
+        guard let location = placemark.location,
+              CLLocationCoordinate2DIsValid(location.coordinate)
+        else {
+            return false
         }
+        let street = trimmed(placemark.thoroughfare)
+        guard !street.isEmpty else { return false }
+        let number = trimmed(placemark.subThoroughfare)
+        let city = trimmed(placemark.locality)
+        let zip = trimmed(placemark.postalCode)
+        return !number.isEmpty || !city.isEmpty || !zip.isEmpty
+    }
+
+    static func formattedAddress(from placemark: CLPlacemark, fallback: String) -> String {
+        let street = [trimmed(placemark.subThoroughfare), trimmed(placemark.thoroughfare)]
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        let city = trimmed(placemark.locality)
+        let state = trimmed(placemark.administrativeArea)
+        let zip = trimmed(placemark.postalCode)
+        let region = [city, state].filter { !$0.isEmpty }.joined(separator: ", ")
+        let localityLine = [region, zip].filter { !$0.isEmpty }.joined(separator: " ")
+        let formatted = [street, localityLine].filter { !$0.isEmpty }.joined(separator: ", ")
+        return formatted.isEmpty ? fallback : formatted
+    }
+
+    private static func trimmed(_ value: String?) -> String {
+        (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
