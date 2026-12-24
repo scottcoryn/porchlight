@@ -1,4 +1,5 @@
 import { handleCors, jsonResponse } from "../_shared/cors.ts";
+import { buildProfilePatch, caregiverPhone } from "../_shared/profile.ts";
 import { requireUser, serviceClient } from "../_shared/supabase.ts";
 
 Deno.serve(async (req) => {
@@ -77,20 +78,32 @@ Deno.serve(async (req) => {
       });
     }
 
+    let savedPhone = phone;
+    if (savedPhone === null) {
+      const { data: existingProfile, error: profileReadError } = await admin
+        .from("profiles")
+        .select("phone_e164")
+        .eq("id", user.id)
+        .maybeSingle();
+      if (profileReadError) return jsonResponse({ error: profileReadError.message }, 400);
+      savedPhone = caregiverPhone(phone, existingProfile?.phone_e164);
+    }
+
     const { error: caregiverError } = await admin.from("caregivers").insert({
       family_id: family.id,
       user_id: user.id,
       display_name: displayName,
       role: "Parent",
-      phone_e164: phone,
+      phone_e164: savedPhone,
       alert_enabled: true,
     });
     if (caregiverError) return jsonResponse({ error: caregiverError.message }, 400);
 
-    await admin.from("profiles").update({
-      display_name: displayName,
-      phone_e164: phone,
-    }).eq("id", user.id);
+    const { error: profileError } = await admin
+      .from("profiles")
+      .update(buildProfilePatch(displayName, phone))
+      .eq("id", user.id);
+    if (profileError) return jsonResponse({ error: profileError.message }, 400);
 
     return jsonResponse({ family });
   } catch (error) {

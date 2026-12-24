@@ -1,4 +1,5 @@
 import { handleCors, jsonResponse } from "../_shared/cors.ts";
+import { buildProfilePatch } from "../_shared/profile.ts";
 import { requireUser, serviceClient } from "../_shared/supabase.ts";
 
 Deno.serve(async (req) => {
@@ -62,11 +63,13 @@ Deno.serve(async (req) => {
       if (teenError) return jsonResponse({ error: teenError.message }, 400);
     }
 
-    if (displayName || phone) {
-      await admin.from("profiles").update({
-        ...(displayName ? { display_name: displayName } : {}),
-        phone_e164: phone,
-      }).eq("id", user.id);
+    const profilePatch = buildProfilePatch(displayName, phone);
+    if (Object.keys(profilePatch).length > 0) {
+      const { error: profileError } = await admin
+        .from("profiles")
+        .update(profilePatch)
+        .eq("id", user.id);
+      if (profileError) return jsonResponse({ error: profileError.message }, 400);
     }
 
     return jsonResponse({ family, role, parent_slot: parentSlot });
