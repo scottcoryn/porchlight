@@ -11,6 +11,10 @@ final class AppModel: ObservableObject {
     @Published var displayName = ""
     @Published var phoneE164 = ""
     @Published var errorMessage: String?
+    @Published var pendingConfirmationEmail: String?
+    @Published var authSuccessBanner: String?
+    @Published var showConfirmationResend = false
+    @Published var keepAuthNoticeOnAppear = false
     @Published var showPaywall = false
     @Published var liveStates: [UUID: TeenNightState] = [:]
     @Published var selectedTeenId: UUID?
@@ -147,6 +151,130 @@ final class AppModel: ObservableObject {
 
     func clearAuthError() {
         errorMessage = nil
+        showConfirmationResend = false
+    }
+
+    func clearAuthNotices() {
+        clearAuthError()
+        authSuccessBanner = nil
+        pendingConfirmationEmail = nil
+        keepAuthNoticeOnAppear = false
+    }
+
+    func clearAuthErrorOnAppear() {
+        if keepAuthNoticeOnAppear {
+            keepAuthNoticeOnAppear = false
+            return
+        }
+        if pendingConfirmationEmail != nil {
+            return
+        }
+        clearAuthError()
+        authSuccessBanner = nil
+    }
+
+    func applyAuthFailure(_ error: Error, email: String) {
+        if let api = error as? APIError, api.needsConfirmationResend {
+            errorMessage = api.errorDescription
+            showConfirmationResend = true
+            authSuccessBanner = nil
+            return
+        }
+        if let urlError = error as? URLError {
+            errorMessage = AuthErrorMapper.networkError(urlError).errorDescription
+            showConfirmationResend = false
+            return
+        }
+        errorMessage = error.localizedDescription
+        showConfirmationResend = false
+    }
+
+    func completeLiveSignIn(session: AuthSession) async {
+        SessionStore.save(token: session.token, userId: session.userId, refreshToken: session.refreshToken)
+        pendingConfirmationEmail = nil
+        authSuccessBanner = nil
+        clearAuthError()
+        if demoMode {
+            setDemoMode(false)
+        }
+        isSignedIn = true
+        await refreshFamily()
+    }
+
+    func handleAuthCallback(_ url: URL) async {
+        guard url.scheme == "porchlight" else { return }
+        let hostPath = [url.host, url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: "/")
+        guard hostPath == "auth/callback" || url.absoluteString.contains("auth/callback") else { return }
+
+        let params = Self.authCallbackParams(from: url)
+        if let rawError = params["error_description"] ?? params["error"] {
+            pendingConfirmationEmail = nil
+            authSuccessBanner = nil
+            showConfirmationResend = false
+            errorMessage = AuthErrorMapper.friendlyCallbackError(rawError)
+            keepAuthNoticeOnAppear = true
+            isSignedIn = SessionStore.accessToken != nil && !demoMode
+            return
+        }
+
+        if let access = params["access_token"], !access.isEmpty {
+            do {
+                let userId = try await APIClient.shared.fetchUser(accessToken: access)
+                await completeLiveSignIn(session: AuthSession(
+                    token: access,
+                    refreshToken: params["refresh_token"],
+                    userId: userId
+                ))
+            } catch {
+                applyAuthFailure(error, email: pendingConfirmationEmail ?? "")
+            }
+            return
+        }
+
+        if let code = params["code"], !code.isEmpty {
+            do {
+                let session = try await APIClient.shared.exchangeAuthCode(code)
+                await completeLiveSignIn(session: session)
+            } catch {
+                applyAuthFailure(error, email: pendingConfirmationEmail ?? "")
+            }
+            return
+        }
+
+        pendingConfirmationEmail = nil
+        clearAuthError()
+        if demoMode {
+            demoMode = false
+            UserDefaults.standard.set(false, forKey: "porchlight.demoMode")
+            family = nil
+            role = nil
+            liveStates = [:]
+        }
+        authSuccessBanner = "Email confirmed — sign in to continue."
+        keepAuthNoticeOnAppear = true
+        isSignedIn = false
+    }
+
+    private static func authCallbackParams(from url: URL) -> [String: String] {
+        var result: [String: String] = [:]
+        if let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems {
+            for item in items {
+                if let value = item.value {
+                    result[item.name] = value
+                }
+            }
+        }
+        if let fragment = url.fragment, !fragment.isEmpty {
+            for pair in fragment.split(separator: "&") {
+                let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
+                guard parts.count == 2 else { continue }
+                result[parts[0]] = parts[1].removingPercentEncoding ?? parts[1]
+            }
+        }
+        return result
     }
 
     private func refreshWakeUpReady() {
@@ -161,7 +289,7 @@ final class AppModel: ObservableObject {
     }
 
     func setDemoMode(_ enabled: Bool) {
-        clearAuthError()
+        clearAuthNotices()
         demoMode = enabled
         UserDefaults.standard.set(enabled, forKey: "porchlight.demoMode")
         if enabled {
@@ -242,6 +370,7 @@ final class AppModel: ObservableObject {
 
     func signOut() {
         SessionStore.clear()
+        clearAuthNotices()
         isSignedIn = demoMode
         if !demoMode {
             role = nil

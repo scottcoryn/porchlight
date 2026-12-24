@@ -12,6 +12,9 @@ struct PorchlightApp: App {
                 .environmentObject(model.demo)
                 .environmentObject(model.store)
                 .task { await model.bootstrapLiveSession() }
+                .onOpenURL { url in
+                    Task { await model.handleAuthCallback(url) }
+                }
         }
     }
 }

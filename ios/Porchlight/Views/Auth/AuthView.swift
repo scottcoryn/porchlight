@@ -42,6 +42,37 @@ struct AuthView: View {
 
     private var liveForm: some View {
         VStack(spacing: 14) {
+            if let banner = model.authSuccessBanner {
+                Text(banner)
+                    .font(Theme.captionFont)
+                    .foregroundStyle(Theme.statusSafe)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let pendingEmail = model.pendingConfirmationEmail {
+                confirmationCard(email: pendingEmail)
+            } else {
+                signInForm
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .onChange(of: isSignUp) { _, _ in
+            model.clearAuthError()
+        }
+        .onChange(of: email) { _, _ in
+            model.clearAuthError()
+        }
+        .onChange(of: password) { _, _ in
+            model.clearAuthError()
+        }
+        .onAppear {
+            model.clearAuthErrorOnAppear()
+        }
+    }
+
+    private var signInForm: some View {
+        VStack(spacing: 14) {
             SignInWithAppleButton(.signIn) { request in
                 nonce = randomNonce()
                 request.requestedScopes = [.fullName, .email]
@@ -91,51 +122,112 @@ struct AuthView: View {
             .buttonStyle(PorchButtonStyle(filled: false))
 
             if let error = model.errorMessage {
-                Text(error).foregroundStyle(Theme.statusAlert).font(Theme.captionFont)
+                Text(error)
+                    .foregroundStyle(Theme.statusAlert)
+                    .font(Theme.captionFont)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                if model.showConfirmationResend {
+                    Button("Resend confirmation email") {
+                        Task { await resendConfirmation(email: currentEmail) }
+                    }
+                    .buttonStyle(PorchButtonStyle(filled: false))
+                    .disabled(busy || currentEmail.isEmpty)
+                }
             }
-        }
-        .frame(maxWidth: .infinity)
-        .onChange(of: isSignUp) { _, _ in
-            model.clearAuthError()
-        }
-        .onChange(of: email) { _, _ in
-            model.clearAuthError()
-        }
-        .onChange(of: password) { _, _ in
-            model.clearAuthError()
-        }
-        .onAppear {
-            model.clearAuthError()
         }
     }
 
+    private func confirmationCard(email pendingEmail: String) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Check your email")
+                .font(Theme.headlineFont)
+                .foregroundStyle(Theme.textPrimary)
+            Text("We sent a confirmation link to \(pendingEmail). Open it on this iPhone to activate your account and sign in.")
+                .font(Theme.bodyFont)
+                .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button("Resend confirmation email") {
+                Task { await resendConfirmation(email: pendingEmail) }
+            }
+            .buttonStyle(PorchButtonStyle())
+            .disabled(busy)
+
+            Button("Back to Sign in") {
+                model.pendingConfirmationEmail = nil
+                isSignUp = false
+                model.clearAuthNotices()
+            }
+            .buttonStyle(PorchButtonStyle(filled: false))
+
+            if let error = model.errorMessage {
+                Text(error)
+                    .foregroundStyle(Theme.statusAlert)
+                    .font(Theme.captionFont)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .twilightGlassCard()
+    }
+
+    private var currentEmail: String {
+        email.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private func submitEmail() async {
-        let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedEmail = currentEmail
         let trimmedPassword = password.trimmingCharacters(in: .whitespacesAndNewlines)
         if let message = AuthFormValidator.message(email: trimmedEmail, password: trimmedPassword, isSignUp: isSignUp) {
             model.errorMessage = message
+            model.showConfirmationResend = false
             return
         }
         busy = true
         defer { busy = false }
         do {
-            let session = isSignUp
-                ? try await APIClient.shared.signUp(email: trimmedEmail, password: trimmedPassword, displayName: displayName)
-                : try await APIClient.shared.signIn(email: trimmedEmail, password: trimmedPassword)
-            SessionStore.save(token: session.token, userId: session.userId)
-            model.displayName = displayName
-            model.clearAuthError()
-            model.isSignedIn = true
-            await model.refreshFamily()
+            if isSignUp {
+                switch try await APIClient.shared.signUp(email: trimmedEmail, password: trimmedPassword, displayName: displayName) {
+                case .session(let session):
+                    model.displayName = displayName
+                    await model.completeLiveSignIn(session: session)
+                case .confirmationRequired(let confirmationEmail):
+                    model.clearAuthError()
+                    model.authSuccessBanner = nil
+                    model.pendingConfirmationEmail = confirmationEmail
+                }
+            } else {
+                let session = try await APIClient.shared.signIn(email: trimmedEmail, password: trimmedPassword)
+                model.displayName = displayName
+                await model.completeLiveSignIn(session: session)
+            }
         } catch {
-            model.errorMessage = error.localizedDescription
+            model.applyAuthFailure(error, email: trimmedEmail)
+        }
+    }
+
+    private func resendConfirmation(email resendEmail: String) async {
+        let trimmed = resendEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard AuthFormValidator.looksLikeEmail(trimmed) else {
+            model.errorMessage = "Enter a valid email address."
+            return
+        }
+        busy = true
+        defer { busy = false }
+        do {
+            try await APIClient.shared.resendSignupConfirmation(email: trimmed)
+            model.errorMessage = nil
+            model.authSuccessBanner = "Confirmation email sent. Check your inbox."
+        } catch {
+            model.applyAuthFailure(error, email: trimmed)
         }
     }
 
     private func handleApple(_ result: Result<ASAuthorization, Error>) async {
         switch result {
         case .failure(let error):
-            model.errorMessage = error.localizedDescription
+            model.applyAuthFailure(error, email: currentEmail)
         case .success(let auth):
             guard
                 let credential = auth.credential as? ASAuthorizationAppleIDCredential,
@@ -144,11 +236,9 @@ struct AuthView: View {
             else { return }
             do {
                 let session = try await APIClient.shared.signInWithApple(idToken: token, nonce: nonce)
-                SessionStore.save(token: session.token, userId: session.userId)
-                model.isSignedIn = true
-                await model.refreshFamily()
+                await model.completeLiveSignIn(session: session)
             } catch {
-                model.errorMessage = error.localizedDescription
+                model.applyAuthFailure(error, email: currentEmail)
             }
         }
     }

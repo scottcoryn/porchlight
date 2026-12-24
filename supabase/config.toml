@@ -23,8 +23,8 @@ enabled = true
 
 [auth]
 enabled = true
-site_url = "porchlight://auth-callback"
-additional_redirect_urls = ["porchlight://auth-callback"]
+site_url = "porchlight://auth/callback"
+additional_redirect_urls = ["porchlight://auth/callback"]
 jwt_expiry = 3600
 enable_signup = true
 

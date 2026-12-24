@@ -174,7 +174,7 @@ For TestFlight / App Store:
 1. `ios/project.yml` already sets the App ID to `com.scottcoryn.porchlight`.
 2. Re-run `xcodegen generate`.
 3. In Supabase Apple provider settings, set the Services ID / bundle ID and the Apple secret.
-4. Add the iOS URL scheme / redirect `porchlight://auth-callback` if you enable web OAuth fallback. Native Sign in with Apple uses the identity token grant.
+4. In Supabase Auth URL settings, set Site URL to `porchlight://auth/callback` and add `porchlight://auth/callback` to Redirect URLs. Native Sign in with Apple uses the identity token grant.
 
 ## 7. TestFlight
 
