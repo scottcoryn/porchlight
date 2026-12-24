@@ -131,6 +131,28 @@ enum AddressGeocoder {
         try await resolve(address).coordinate
     }
 
+    /// First run of five consecutive digits in a ZIP field, including ZIP+4.
+    static func fiveDigitZip(from raw: String) -> String? {
+        guard let range = raw.range(of: #"\d{5}"#, options: .regularExpression) else { return nil }
+        return String(raw[range])
+    }
+
+    /// City and state for a US ZIP. Failures return nil so the form stays editable.
+    static func cityState(forZip zip: String) async -> (city: String, state: String)? {
+        guard zip.count == 5, zip.allSatisfy(\.isNumber) else { return nil }
+        let placemarks: [CLPlacemark]
+        do {
+            placemarks = try await CLGeocoder().geocodeAddressString("\(zip), USA")
+        } catch {
+            return nil
+        }
+        guard let placemark = placemarks.first else { return nil }
+        let city = trimmed(placemark.locality)
+        let state = trimmed(placemark.administrativeArea)
+        if city.isEmpty && state.isEmpty { return nil }
+        return (city, state)
+    }
+
     static func isStreetLevel(_ placemark: CLPlacemark) -> Bool {
         guard let location = placemark.location,
               CLLocationCoordinate2DIsValid(location.coordinate)
