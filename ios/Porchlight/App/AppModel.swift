@@ -18,6 +18,7 @@ final class AppModel: ObservableObject {
     @Published var morningReportPushEnabled = true
     @Published var morningReportTime = MorningReportClock.defaultTime
     @Published var wakeUpReady: Bool
+    private var liveActivityUserStopped = false
 
     let demo = DemoStore()
     let location = LocationService()
@@ -531,6 +532,45 @@ final class AppModel: ObservableObject {
             await refreshFamily()
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    func extendTonightCurfew(teenId: UUID, minutes: Int = 15) async {
+        let zone = TimeZone(identifier: activeFamily?.timezone ?? "America/Los_Angeles") ?? .current
+        let current = teenState(for: teenId)?.night.effectiveCurfew ?? Date()
+        let next = current.addingTimeInterval(TimeInterval(minutes * 60))
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        formatter.timeZone = zone
+        await saveTonightOverride(teenId: teenId, clock: formatter.string(from: next))
+        await refreshLiveActivity()
+    }
+
+    func maybeAutoStartLiveActivity() async {
+        liveActivity.refreshState()
+        guard !liveActivity.isActive, !liveActivityUserStopped else { return }
+        guard liveActivity.canStart else { return }
+        guard curfewWindowIsActive else { return }
+        await startLiveActivity()
+    }
+
+    func stopLiveActivityFromSettings() async {
+        liveActivityUserStopped = true
+        await endLiveActivity()
+    }
+
+    func startLiveActivityFromSettings() async {
+        liveActivityUserStopped = false
+        await startLiveActivity()
+    }
+
+    private var curfewWindowIsActive: Bool {
+        let now = demoMode ? demo.now : Date()
+        return parentTeens.contains { teen in
+            let status = teenState(for: teen.id)?.night.status ?? .pending
+            if isTeenHome(teen.id) || status.isArrivedHome { return false }
+            guard let curfew = teenState(for: teen.id)?.night.effectiveCurfew else { return true }
+            return now >= curfew.addingTimeInterval(-4 * 3600)
         }
     }
 

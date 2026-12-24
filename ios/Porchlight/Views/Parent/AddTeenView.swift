@@ -13,14 +13,17 @@ struct AddTeenView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                if model.demoMode {
-                    Section("New teen") {
-                        TextField("Name", text: $name)
-                        DatePicker("Weeknight curfew", selection: $weeknight, displayedComponents: .hourAndMinute)
-                        DatePicker("Weekend curfew", selection: $weekend, displayedComponents: .hourAndMinute)
-                    }
-                    Section {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if model.demoMode {
+                        GlassSection(title: "New teen") {
+                            TextField("Name", text: $name)
+                                .twilightGlassField()
+                            DatePicker("Weeknight curfew", selection: $weeknight, displayedComponents: .hourAndMinute)
+                                .tint(Theme.accentAmber)
+                            DatePicker("Weekend curfew", selection: $weekend, displayedComponents: .hourAndMinute)
+                                .tint(Theme.accentAmber)
+                        }
                         Button("Add teen") {
                             let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !trimmed.isEmpty else { return }
@@ -32,23 +35,30 @@ struct AddTeenView: View {
                             model.family = demo.family
                             dismiss()
                         }
-                        .font(Theme.buttonFont)
+                        .buttonStyle(PorchButtonStyle())
                         .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                } else {
-                    Section("Pair another teen") {
-                        Text("Share this family invite code. The teen installs Porchlight, chooses Teen Mode, and joins with the code.")
-                            .font(Theme.bodyFont)
-                            .foregroundStyle(Theme.textSecondary)
-                        LabeledContent("Invite code", value: model.activeFamily?.inviteCode ?? "—")
-                            .monospacedDigit()
+                    } else {
+                        GlassSection(title: "Pair another teen") {
+                            Text("Share this family invite code. The teen installs Porchlight, chooses Teen Mode, and joins with the code.")
+                                .font(Theme.bodyFont)
+                                .foregroundStyle(Theme.textSecondary)
+                            HStack {
+                                Text("Invite code")
+                                    .foregroundStyle(Theme.textSecondary)
+                                Spacer()
+                                Text(model.activeFamily?.inviteCode ?? "—")
+                                    .foregroundStyle(Theme.textPrimary)
+                                    .monospacedDigit()
+                            }
+                            .font(Theme.labelFont)
+                        }
                         Button("Share invite code") { showShare = true }
-                            .font(Theme.buttonFont)
+                            .buttonStyle(PorchButtonStyle())
                     }
                 }
+                .padding(20)
             }
-            .scrollContentBackground(.hidden)
-            .background(TwilightCanvas())
+            .background(TwilightBackground())
             .navigationTitle("Add Teen")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

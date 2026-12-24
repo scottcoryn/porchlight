@@ -9,6 +9,10 @@ final class LiveActivityManager: ObservableObject {
 
     private var activity: Activity<PorchlightCurfewAttributes>?
 
+    var canStart: Bool {
+        ActivityAuthorizationInfo().areActivitiesEnabled
+    }
+
     func refreshState() {
         activity = Activity<PorchlightCurfewAttributes>.activities.first
         isActive = activity != nil

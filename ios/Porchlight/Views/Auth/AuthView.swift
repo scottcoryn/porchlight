@@ -26,28 +26,7 @@ struct AuthView: View {
                         .foregroundStyle(Theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    PorchCard {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Toggle("Preview Mode", isOn: Binding(
-                                get: { model.demoMode },
-                                set: { model.setDemoMode($0) }
-                            ))
-                            .tint(Theme.accentAmber)
-                            Text("Explore sample data before setting up your family.")
-                                .font(Theme.captionFont)
-                                .foregroundStyle(Theme.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-
-                    if model.demoMode {
-                        Button("Enter Parent Mode") { model.signInDemo(role: .parent) }
-                            .buttonStyle(PorchButtonStyle())
-                        Button("Enter Teen Mode") { model.signInDemo(role: .teen) }
-                            .buttonStyle(PorchButtonStyle(filled: false))
-                    } else {
-                        liveForm
-                    }
+                    liveForm
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
@@ -57,31 +36,12 @@ struct AuthView: View {
         }
         .clipped()
         .ignoresSafeArea(edges: .top)
-        .background(PorchBackground())
+        .background(TwilightBackground())
+        .preferredColorScheme(.dark)
     }
 
     private var liveForm: some View {
         VStack(spacing: 14) {
-            if isSignUp {
-                TextField("Your name", text: $displayName)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: .infinity)
-            }
-            TextField("Email", text: $email)
-                .textInputAutocapitalization(.never)
-                .keyboardType(.emailAddress)
-                .textFieldStyle(.roundedBorder)
-                .frame(maxWidth: .infinity)
-            SecureField("Password", text: $password)
-                .textFieldStyle(.roundedBorder)
-                .frame(maxWidth: .infinity)
-
-            Button(isSignUp ? "Create account" : "Sign in") {
-                Task { await submitEmail() }
-            }
-            .buttonStyle(PorchButtonStyle())
-            .disabled(busy)
-
             SignInWithAppleButton(.signIn) { request in
                 nonce = randomNonce()
                 request.requestedScopes = [.fullName, .email]
@@ -93,11 +53,42 @@ struct AuthView: View {
             .frame(maxWidth: .infinity)
             .frame(height: 48)
 
+            Text("or")
+                .font(Theme.captionFont)
+                .foregroundStyle(Theme.textSecondary)
+                .frame(maxWidth: .infinity)
+
+            VStack(spacing: 12) {
+                if isSignUp {
+                    TextField("Your name", text: $displayName)
+                        .textInputAutocapitalization(.words)
+                        .twilightGlassField()
+                }
+                TextField("Email", text: $email)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.emailAddress)
+                    .twilightGlassField()
+                SecureField("Password", text: $password)
+                    .twilightGlassField()
+            }
+            .twilightGlassCard()
+
+            Button(isSignUp ? "Create account" : "Sign in") {
+                Task { await submitEmail() }
+            }
+            .buttonStyle(PorchButtonStyle())
+            .disabled(busy)
+
             Button(isSignUp ? "Have an account? Sign in" : "Need an account? Sign up") {
                 isSignUp.toggle()
             }
             .font(Theme.buttonFont)
             .foregroundStyle(Theme.accentAmber)
+
+            Button("Try Demo Mode") {
+                model.signInDemo(role: .parent)
+            }
+            .buttonStyle(PorchButtonStyle(filled: false))
 
             if let error = model.errorMessage {
                 Text(error).foregroundStyle(Theme.statusAlert).font(Theme.captionFont)

@@ -11,21 +11,28 @@ struct AddHomeView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                TextField("Label, e.g. Mom's House", text: $label)
-                TextField("Street address", text: $address)
-                if let errorText {
-                    Text(errorText)
-                        .font(Theme.captionFont)
-                        .foregroundStyle(Theme.statusAlert)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    GlassSection(title: "Home") {
+                        TextField("Label, e.g. Mom's House", text: $label)
+                            .twilightGlassField()
+                        TextField("Street address", text: $address)
+                            .twilightGlassField()
+                        if let errorText {
+                            Text(errorText)
+                                .font(Theme.captionFont)
+                                .foregroundStyle(Theme.statusAlert)
+                        }
+                    }
+                    Button(busy ? "Looking up address…" : "Save home") {
+                        Task { await save() }
+                    }
+                    .buttonStyle(PorchButtonStyle())
+                    .disabled(busy || label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                Button(busy ? "Looking up address…" : "Save home") {
-                    Task { await save() }
-                }
-                .disabled(busy || label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .padding(20)
             }
-            .scrollContentBackground(.hidden)
-            .background(TwilightCanvas())
+            .background(TwilightBackground())
             .navigationTitle("Add Home")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

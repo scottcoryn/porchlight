@@ -56,6 +56,8 @@ struct PorchBackground: View {
     }
 }
 
+typealias TwilightBackground = TwilightCanvas
+
 struct TwilightCanvas: View {
     var ambientTint: Color = Color(hex: 0xFFB84D)
 
@@ -155,6 +157,52 @@ struct TwilightGlassCardModifier: ViewModifier {
 extension View {
     func twilightGlassCard(radius: CGFloat = 20, padding: CGFloat = 18) -> some View {
         modifier(TwilightGlassCardModifier(radius: radius, padding: padding))
+    }
+
+    func twilightGlassField() -> some View {
+        modifier(TwilightGlassFieldModifier())
+    }
+}
+
+struct TwilightGlassFieldModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+            )
+    }
+}
+
+struct GlassSection<Content: View>: View {
+    var title: String?
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let title, !title.isEmpty {
+                Text(title)
+                    .font(.system(.headline, design: .rounded, weight: .semibold))
+                    .foregroundStyle(Theme.textPrimary)
+            }
+            content
+        }
+        .twilightGlassCard()
+    }
+}
+
+struct SavedToast: View {
+    var body: some View {
+        Text("Saved")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Theme.onAccent)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Theme.accentAmber, in: Capsule())
+            .shadow(color: Theme.accentAmber.opacity(0.35), radius: 8, y: 2)
     }
 }
 
@@ -449,7 +497,7 @@ struct WelcomeHero: View {
             .clipped()
             .overlay(alignment: .bottom) {
                 LinearGradient(
-                    colors: [PorchlightColor.bgCanvas.opacity(0), PorchlightColor.bgCanvas],
+                    colors: [PorchlightColor.midnightPorch.opacity(0), PorchlightColor.midnightPorch],
                     startPoint: .top,
                     endPoint: .bottom
                 )

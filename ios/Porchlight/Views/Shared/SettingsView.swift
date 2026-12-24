@@ -9,28 +9,50 @@ struct SettingsView: View {
     @State private var morningPrefsReady = false
 
     var body: some View {
-        Form {
-            Section("Preview") {
-                if model.demoMode {
-                    Button("Exit Demo Mode / Switch to Live Mode") {
-                        model.switchToLiveMode()
-                    }
-                    .font(Theme.buttonFont)
-                }
-                Toggle("Demo / Preview Mode", isOn: Binding(
-                    get: { model.demoMode },
-                    set: { model.setDemoMode($0) }
-                ))
-            }
+        Group {
             if model.activeRole == .parent {
-                Section("Morning report") {
+                parentSettings
+            } else {
+                teenSettings
+            }
+        }
+        .sheet(isPresented: $showPaywall) { PaywallView() }
+        .onAppear {
+            morningPrefsReady = false
+            loadMorningPrefs()
+            model.liveActivity.refreshState()
+            DispatchQueue.main.async { morningPrefsReady = true }
+        }
+    }
+
+    private var parentSettings: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                GlassSection(title: "Preview") {
+                    if model.demoMode {
+                        Button("Exit Demo Mode") {
+                            model.switchToLiveMode()
+                        }
+                        .buttonStyle(PorchButtonStyle())
+                    } else {
+                        Button("Try Demo Mode") {
+                            model.signInDemo(role: .parent)
+                        }
+                        .buttonStyle(PorchButtonStyle(filled: false))
+                    }
+                }
+
+                GlassSection(title: "Morning report") {
                     Toggle("Morning Report Notification", isOn: $morningEnabled)
+                        .tint(Theme.accentAmber)
                     if morningEnabled {
                         Picker("Delivery time", selection: $morningTime) {
                             ForEach(MorningReportClock.slots, id: \.self) { slot in
                                 Text(MorningReportClock.display(slot)).tag(slot)
                             }
                         }
+                        .pickerStyle(.menu)
+                        .tint(Theme.accentAmber)
                     }
                     Text("Optional morning push with last night's arrival summary. Default is 7:00 AM.")
                         .font(Theme.captionFont)
@@ -39,7 +61,7 @@ struct SettingsView: View {
                         Button("Send Test Morning Notification") {
                             Task { await model.sendDemoMorningReportNotification() }
                         }
-                        .font(Theme.buttonFont)
+                        .buttonStyle(PorchButtonStyle(filled: false))
                     }
                 }
                 .onChange(of: morningEnabled) { _, enabled in
@@ -50,13 +72,34 @@ struct SettingsView: View {
                     guard morningPrefsReady else { return }
                     Task { await model.saveMorningReportPrefs(enabled: morningEnabled, time: time) }
                 }
-            }
-            if model.activeRole == .parent {
-                Section("Caregiver Routing") {
+
+                GlassSection(title: "Live Activity") {
+                    Text("Lock Screen and Dynamic Island start automatically during tonight's curfew window.")
+                        .font(Theme.captionFont)
+                        .foregroundStyle(Theme.textSecondary)
+                    Button(model.liveActivity.isActive ? "Stop Live Activity" : "Start Live Activity") {
+                        Task {
+                            if model.liveActivity.isActive {
+                                await model.stopLiveActivityFromSettings()
+                            } else {
+                                await model.startLiveActivityFromSettings()
+                            }
+                        }
+                    }
+                    .buttonStyle(PorchButtonStyle(filled: !model.liveActivity.isActive))
+                    if let error = model.liveActivity.lastError {
+                        Text(error)
+                            .font(Theme.captionFont)
+                            .foregroundStyle(Theme.statusAlert)
+                    }
+                }
+
+                GlassSection(title: "Caregiver Routing") {
                     ForEach(model.parentTeens) { teen in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(teen.displayName)
                                 .font(Theme.labelFont)
+                                .foregroundStyle(Theme.textPrimary)
                             Text(routeLine(for: teen, homeId: nil, homeLabel: "Primary Home"))
                                 .font(Theme.captionFont)
                                 .foregroundStyle(Theme.textSecondary)
@@ -75,22 +118,51 @@ struct SettingsView: View {
                         .font(Theme.captionFont)
                         .foregroundStyle(Theme.textSecondary)
                 }
-            }
-            Section("Family") {
-                if let family = model.activeFamily {
-                    LabeledContent("Invite code", value: family.inviteCode)
-                    LabeledContent("Role", value: model.activeRole.title)
-                    LabeledContent("Teens", value: "\(model.parentTeens.count)")
+
+                GlassSection(title: "Family") {
+                    if let family = model.activeFamily {
+                        labeled("Invite code", family.inviteCode)
+                        labeled("Role", model.activeRole.title)
+                        labeled("Teens", "\(model.parentTeens.count)")
+                    }
                 }
+
+                GlassSection(title: "Subscription") {
+                    Button("Porchlight Family plans") { showPaywall = true }
+                        .font(Theme.buttonFont)
+                        .foregroundStyle(Theme.accentAmber)
+                    Text("$4.99/month or $39.99/year after a 14-day free trial.")
+                        .font(Theme.captionFont)
+                        .foregroundStyle(Theme.textSecondary)
+                        .monospacedDigit()
+                }
+
+                Button("Sign out", role: .destructive) { model.signOut() }
+                    .buttonStyle(PorchButtonStyle(filled: false))
             }
-            .monospacedDigit()
-            Section("Subscription") {
-                Button("Porchlight Family plans") { showPaywall = true }
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 104)
+        }
+        .background(TwilightBackground())
+        .navigationTitle("Settings")
+        .preferredColorScheme(.dark)
+    }
+
+    private var teenSettings: some View {
+        Form {
+            Section("Preview") {
+                if model.demoMode {
+                    Button("Exit Demo Mode") {
+                        model.switchToLiveMode()
+                    }
                     .font(Theme.buttonFont)
-                Text("$4.99/month or $39.99/year after a 14-day free trial.")
-                    .font(Theme.captionFont)
-                    .foregroundStyle(Theme.textSecondary)
-                    .monospacedDigit()
+                } else {
+                    Button("Try Demo Mode") {
+                        model.signInDemo(role: .teen)
+                    }
+                    .font(Theme.buttonFont)
+                }
             }
             Section {
                 Button("Sign out", role: .destructive) { model.signOut() }
@@ -98,20 +170,20 @@ struct SettingsView: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background {
-            if model.activeRole == .parent {
-                TwilightCanvas()
-            } else {
-                Color(hex: 0xF9F7F3).ignoresSafeArea()
-            }
-        }
+        .background(Color(hex: 0xF9F7F3).ignoresSafeArea())
         .navigationTitle("Settings")
-        .sheet(isPresented: $showPaywall) { PaywallView() }
-        .onAppear {
-            morningPrefsReady = false
-            loadMorningPrefs()
-            DispatchQueue.main.async { morningPrefsReady = true }
+    }
+
+    private func labeled(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title)
+                .foregroundStyle(Theme.textSecondary)
+            Spacer()
+            Text(value)
+                .foregroundStyle(Theme.textPrimary)
         }
+        .font(Theme.labelFont)
+        .monospacedDigit()
     }
 
     private func routeLine(for teen: TeenProfile, homeId: UUID?, homeLabel: String) -> String {

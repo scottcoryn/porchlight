@@ -11,99 +11,98 @@ struct CurfewSettingsView: View {
     @State private var defaultHomeId: UUID?
     @State private var showAddHome = false
     @State private var showSleepover = false
+    @State private var hydrated = false
+    @State private var showSaved = false
 
     var body: some View {
         NavigationStack {
-            Form {
-                if !teens.isEmpty {
-                    Section("Teen") {
-                        Picker("Editing", selection: Binding(
-                            get: { selectedTeenId ?? teens[0].id },
-                            set: { newValue in
-                                selectedTeenId = newValue
-                                if model.demoMode { demo.selectTeen(newValue) }
-                                model.selectedTeenId = newValue
-                                load()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if !teens.isEmpty {
+                        GlassSection(title: "Teen") {
+                            Picker("Editing", selection: Binding(
+                                get: { selectedTeenId ?? teens[0].id },
+                                set: { newValue in
+                                    selectedTeenId = newValue
+                                    if model.demoMode { demo.selectTeen(newValue) }
+                                    model.selectedTeenId = newValue
+                                    load()
+                                }
+                            )) {
+                                ForEach(teens) { teen in
+                                    Text(teen.displayName).tag(teen.id)
+                                }
                             }
-                        )) {
-                            ForEach(teens) { teen in
-                                Text(teen.displayName).tag(teen.id)
-                            }
+                            .pickerStyle(.menu)
+                            .tint(Theme.accentAmber)
                         }
                     }
-                }
 
-                Section("Default curfews") {
-                    DatePicker("Weeknights", selection: $weeknight, displayedComponents: .hourAndMinute)
-                    DatePicker("Weekends (Fri & Sat)", selection: $weekend, displayedComponents: .hourAndMinute)
-                    Button("Save defaults") {
-                        guard let teenId = selectedTeenId ?? teens.first?.id else { return }
-                        Task {
-                            await model.saveCurfews(
-                                teenId: teenId,
-                                weeknight: clock(weeknight),
-                                weekend: clock(weekend)
-                            )
+                    GlassSection(title: "Default curfews") {
+                        DatePicker("Weeknights", selection: $weeknight, displayedComponents: .hourAndMinute)
+                            .tint(Theme.accentAmber)
+                        DatePicker("Weekends (Fri & Sat)", selection: $weekend, displayedComponents: .hourAndMinute)
+                            .tint(Theme.accentAmber)
+                    }
+
+                    GlassSection(title: "Default home") {
+                        Picker("Home", selection: $defaultHomeId) {
+                            Text("Primary Home").tag(Optional<UUID>.none)
+                            ForEach((model.activeFamily?.homeLocations ?? []).filter { !$0.isPrimary }) { home in
+                                Text(home.label).tag(Optional(home.id))
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .tint(Theme.accentAmber)
+                        Button("+ Add Home") { showAddHome = true }
+                            .font(Theme.buttonFont)
+                            .foregroundStyle(Theme.accentAmber)
+                        Button("Tonight's Address") { showSleepover = true }
+                            .font(Theme.buttonFont)
+                            .foregroundStyle(Theme.accentAmber)
+                        if let teenId = selectedTeenId ?? teens.first?.id,
+                           let label = model.destination(for: teenId)?.label {
+                            Text("Tonight: \(label)")
+                                .font(Theme.captionFont)
+                                .foregroundStyle(Theme.textSecondary)
+                                .lineLimit(1)
                         }
                     }
-                    .font(Theme.buttonFont)
-                }
-                Section("Default home") {
-                    Picker("Home", selection: $defaultHomeId) {
-                        Text("Primary Home").tag(Optional<UUID>.none)
-                        ForEach((model.activeFamily?.homeLocations ?? []).filter { !$0.isPrimary }) { home in
-                            Text(home.label).tag(Optional(home.id))
+
+                    GlassSection(title: "Tonight only") {
+                        Toggle("Override tonight", isOn: $overrideOn)
+                            .tint(Theme.accentAmber)
+                        if overrideOn {
+                            DatePicker("Tonight's curfew", selection: $tonight, displayedComponents: .hourAndMinute)
+                                .tint(Theme.accentAmber)
                         }
-                    }
-                    Button("Save default home") {
-                        guard let teenId = selectedTeenId ?? teens.first?.id else { return }
-                        Task { await model.saveDefaultHome(teenId: teenId, homeId: defaultHomeId) }
-                    }
-                    .font(Theme.buttonFont)
-                    Button("+ Add Home") { showAddHome = true }
-                        .font(Theme.buttonFont)
-                    Button("Sleepover / Tonight's Address") { showSleepover = true }
-                        .font(Theme.buttonFont)
-                    if let teenId = selectedTeenId ?? teens.first?.id,
-                       let label = model.destination(for: teenId)?.label {
-                        Text("Tonight: \(label)")
+                        Text("A tonight override applies only to the selected teen and falls away tomorrow.")
                             .font(Theme.captionFont)
                             .foregroundStyle(Theme.textSecondary)
-                            .lineLimit(1)
                     }
-                }
-                Section("Tonight only") {
-                    Toggle("Override tonight", isOn: $overrideOn)
-                    if overrideOn {
-                        DatePicker("Tonight's curfew", selection: $tonight, displayedComponents: .hourAndMinute)
-                    }
-                    Button(overrideOn ? "Apply tonight only" : "Clear override") {
-                        guard let teenId = selectedTeenId ?? teens.first?.id else { return }
-                        Task {
-                            await model.saveTonightOverride(
-                                teenId: teenId,
-                                clock: overrideOn ? clock(tonight) : nil
-                            )
+
+                    if let family = model.activeFamily {
+                        GlassSection(title: "Family") {
+                            labeled("Invite code", family.inviteCode)
+                            labeled("Home", family.homeAddress)
+                            labeled("Geofence", "\(Int(family.geofenceRadiusM)) m")
+                            labeled("Grace buffer", "\(family.graceMinutes) min")
                         }
                     }
-                    .font(Theme.buttonFont)
-                    Text("A tonight override applies only to the selected teen and falls away tomorrow.")
-                        .font(Theme.captionFont)
-                        .foregroundStyle(Theme.textSecondary)
                 }
-                if let family = model.activeFamily {
-                    Section("Family") {
-                        LabeledContent("Invite code", value: family.inviteCode)
-                        LabeledContent("Home", value: family.homeAddress)
-                        LabeledContent("Geofence", value: "\(Int(family.geofenceRadiusM)) m")
-                        LabeledContent("Grace buffer", value: "\(family.graceMinutes) min")
-                    }
-                    .monospacedDigit()
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+                .padding(.bottom, 104)
+            }
+            .background(TwilightBackground())
+            .navigationTitle("Curfew")
+            .overlay(alignment: .top) {
+                if showSaved {
+                    SavedToast()
+                        .padding(.top, 8)
+                        .transition(.opacity)
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(TwilightCanvas())
-            .navigationTitle("Curfew")
             .onAppear {
                 selectedTeenId = model.activeSelectedTeenId ?? teens.first?.id
                 load()
@@ -112,6 +111,20 @@ struct CurfewSettingsView: View {
                 selectedTeenId = newValue ?? teens.first?.id
                 load()
             }
+            .onChange(of: weeknight) { _, _ in autosaveDefaults() }
+            .onChange(of: weekend) { _, _ in autosaveDefaults() }
+            .onChange(of: defaultHomeId) { _, newValue in
+                guard hydrated, let teenId = selectedTeenId ?? teens.first?.id else { return }
+                Task {
+                    await model.saveDefaultHome(teenId: teenId, homeId: newValue)
+                    flashSaved()
+                }
+            }
+            .onChange(of: overrideOn) { _, _ in autosaveOverride() }
+            .onChange(of: tonight) { _, _ in
+                guard overrideOn else { return }
+                autosaveOverride()
+            }
             .sheet(isPresented: $showAddHome) { AddHomeView() }
             .sheet(isPresented: $showSleepover) {
                 if let teenId = selectedTeenId ?? teens.first?.id {
@@ -119,6 +132,7 @@ struct CurfewSettingsView: View {
                 }
             }
         }
+        .preferredColorScheme(.dark)
     }
 
     private var teens: [TeenProfile] {
@@ -130,13 +144,52 @@ struct CurfewSettingsView: View {
         return teens.first { $0.id == id }
     }
 
+    private func labeled(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title)
+                .foregroundStyle(Theme.textSecondary)
+            Spacer()
+            Text(value)
+                .foregroundStyle(Theme.textPrimary)
+                .multilineTextAlignment(.trailing)
+        }
+        .font(Theme.labelFont)
+        .monospacedDigit()
+    }
+
     private func load() {
+        hydrated = false
         weeknight = date(from: selectedTeen?.weeknightCurfew ?? "22:00")
         weekend = date(from: selectedTeen?.weekendCurfew ?? "23:30")
         let override = selectedTeen.flatMap { model.teenState(for: $0.id)?.overrideClock }
         overrideOn = override != nil
         tonight = date(from: override ?? selectedTeen?.weekendCurfew ?? "23:30")
         defaultHomeId = selectedTeen?.defaultHomeLocationId
+        DispatchQueue.main.async { hydrated = true }
+    }
+
+    private func autosaveDefaults() {
+        guard hydrated, let teenId = selectedTeenId ?? teens.first?.id else { return }
+        Task {
+            await model.saveCurfews(teenId: teenId, weeknight: clock(weeknight), weekend: clock(weekend))
+            flashSaved()
+        }
+    }
+
+    private func autosaveOverride() {
+        guard hydrated, let teenId = selectedTeenId ?? teens.first?.id else { return }
+        Task {
+            await model.saveTonightOverride(teenId: teenId, clock: overrideOn ? clock(tonight) : nil)
+            flashSaved()
+        }
+    }
+
+    private func flashSaved() {
+        withAnimation(.easeInOut(duration: 0.2)) { showSaved = true }
+        Task {
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            withAnimation(.easeInOut(duration: 0.25)) { showSaved = false }
+        }
     }
 
     private func clock(_ date: Date) -> String {

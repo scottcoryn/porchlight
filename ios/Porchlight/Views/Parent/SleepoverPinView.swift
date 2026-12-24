@@ -12,25 +12,35 @@ struct SleepoverPinView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                TextField("Label", text: $label)
-                TextField("Tonight's address", text: $address)
-                Text("This pin lasts for tonight only and expires tomorrow morning.")
-                    .font(Theme.captionFont)
-                    .foregroundStyle(Theme.textSecondary)
-                if let errorText {
-                    Text(errorText)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("One-night sleepover pin")
                         .font(Theme.captionFont)
-                        .foregroundStyle(Theme.statusAlert)
+                        .foregroundStyle(Theme.textSecondary)
+                    GlassSection(title: nil) {
+                        TextField("Label", text: $label)
+                            .twilightGlassField()
+                        TextField("Tonight's address", text: $address)
+                            .twilightGlassField()
+                        Text("This pin lasts for tonight only and expires tomorrow morning.")
+                            .font(Theme.captionFont)
+                            .foregroundStyle(Theme.textSecondary)
+                        if let errorText {
+                            Text(errorText)
+                                .font(Theme.captionFont)
+                                .foregroundStyle(Theme.statusAlert)
+                        }
+                    }
+                    Button(busy ? "Saving pin…" : "Drop sleepover pin") {
+                        Task { await save() }
+                    }
+                    .buttonStyle(PorchButtonStyle())
+                    .disabled(busy)
                 }
-                Button(busy ? "Saving pin…" : "Drop sleepover pin") {
-                    Task { await save() }
-                }
-                .disabled(busy)
+                .padding(20)
             }
-            .scrollContentBackground(.hidden)
-            .background(TwilightCanvas())
-            .navigationTitle("Sleepover / Tonight's Address")
+            .background(TwilightBackground())
+            .navigationTitle("Tonight's Address")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }

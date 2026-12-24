@@ -13,90 +13,135 @@ struct TeenDetailView: View {
     @State private var parent1Id: UUID?
     @State private var parent2Id: UUID?
     @State private var routeHomeId: UUID?
+    @State private var tonightCurfew = Date()
+    @State private var hydrated = false
+    @State private var showSaved = false
 
     var body: some View {
         NavigationStack {
-            Form {
-                if let teen {
-                    Section("Tonight") {
-                        LabeledContent("Destination", value: destinationLabel)
-                        LabeledContent("Status", value: model.teenState(for: teen.id)?.night.status.label ?? "Evening underway")
-                        LabeledContent("On-time streak", value: "\(teen.onTimeStreak) night\(teen.onTimeStreak == 1 ? "" : "s")")
-                    }
-                    Section("Default home") {
-                        Picker("Home", selection: $defaultHomeId) {
-                            Text("Primary Home").tag(Optional<UUID>.none)
-                            ForEach(homes.filter { !$0.isPrimary }) { home in
-                                Text(home.label).tag(Optional(home.id))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if let teen {
+                        GlassSection(title: "Tonight") {
+                            labeled("Destination", destinationLabel)
+                            labeled("Status", model.teenState(for: teen.id)?.night.status.label ?? "Evening underway")
+                            labeled("On-time streak", "\(teen.onTimeStreak) night\(teen.onTimeStreak == 1 ? "" : "s")")
+                            labeled("Curfew", currentCurfewLabel)
+
+                            HStack(spacing: 10) {
+                                Button("+15 min") {
+                                    Task {
+                                        hydrated = false
+                                        await model.extendTonightCurfew(teenId: teen.id)
+                                        tonightCurfew = model.teenState(for: teen.id)?.night.effectiveCurfew ?? tonightCurfew
+                                        DispatchQueue.main.async { hydrated = true }
+                                        flashSaved()
+                                    }
+                                }
+                                .buttonStyle(PorchButtonStyle())
                             }
+
+                            DatePicker("Change tonight", selection: $tonightCurfew, displayedComponents: .hourAndMinute)
+                                .tint(Theme.accentAmber)
                         }
-                        Button("Save default home") {
-                            Task { await model.saveDefaultHome(teenId: teen.id, homeId: defaultHomeId) }
-                        }
-                    }
-                    Section("Privacy Mode") {
-                        Toggle("Privacy Mode (Curfew Window Only)", isOn: Binding(
-                            get: { trackingMode == .curfewWindow },
-                            set: { trackingMode = $0 ? .curfewWindow : .alwaysOn }
-                        ))
-                        if trackingMode == .curfewWindow {
-                            Stepper("Check location \(privacyMinutes) min before curfew", value: $privacyMinutes, in: 10...120, step: 5)
-                        }
-                        Toggle("Wake me if they leave after arriving", isOn: $leaveAlert)
-                        Button("Save privacy settings") {
-                            Task {
-                                await model.saveTeenSafety(
-                                    teenId: teen.id,
-                                    trackingMode: trackingMode,
-                                    privacyWindowMinutes: privacyMinutes,
-                                    alertOnLeaveAfterArrival: leaveAlert
-                                )
+
+                        GlassSection(title: "Default home") {
+                            Picker("Home", selection: $defaultHomeId) {
+                                Text("Primary Home").tag(Optional<UUID>.none)
+                                ForEach(homes.filter { !$0.isPrimary }) { home in
+                                    Text(home.label).tag(Optional(home.id))
+                                }
                             }
+                            .pickerStyle(.menu)
+                            .tint(Theme.accentAmber)
                         }
-                    }
-                    Section("Caregiver Routing") {
-                        Picker("At", selection: $routeHomeId) {
-                            Text("Primary Home").tag(Optional<UUID>.none)
-                            ForEach(homes.filter { !$0.isPrimary }) { home in
-                                Text(home.label).tag(Optional(home.id))
+
+                        GlassSection(title: "Privacy Mode") {
+                            Toggle("Privacy Mode (Curfew Window Only)", isOn: Binding(
+                                get: { trackingMode == .curfewWindow },
+                                set: { trackingMode = $0 ? .curfewWindow : .alwaysOn }
+                            ))
+                            .tint(Theme.accentAmber)
+                            if trackingMode == .curfewWindow {
+                                Stepper("Check location \(privacyMinutes) min before curfew", value: $privacyMinutes, in: 10...120, step: 5)
                             }
+                            Toggle("Wake me if they leave after arriving", isOn: $leaveAlert)
+                                .tint(Theme.accentAmber)
                         }
-                        .onChange(of: routeHomeId) { _, _ in loadRoute() }
-                        Picker("Parent 1", selection: $parent1Id) {
-                            ForEach(caregivers) { caregiver in
-                                Text("\(caregiver.displayName) · \(caregiver.role)").tag(Optional(caregiver.id))
+
+                        GlassSection(title: "Caregiver Routing") {
+                            Picker("At", selection: $routeHomeId) {
+                                Text("Primary Home").tag(Optional<UUID>.none)
+                                ForEach(homes.filter { !$0.isPrimary }) { home in
+                                    Text(home.label).tag(Optional(home.id))
+                                }
                             }
-                        }
-                        Picker("Parent 2", selection: $parent2Id) {
-                            ForEach(caregivers) { caregiver in
-                                Text("\(caregiver.displayName) · \(caregiver.role)").tag(Optional(caregiver.id))
+                            .pickerStyle(.menu)
+                            .tint(Theme.accentAmber)
+                            Picker("Parent 1", selection: $parent1Id) {
+                                ForEach(caregivers) { caregiver in
+                                    Text("\(caregiver.displayName) · \(caregiver.role)").tag(Optional(caregiver.id))
+                                }
                             }
-                        }
-                        Button("Save routing") {
-                            Task {
-                                await model.saveCaregiverRoute(
-                                    teenId: teen.id,
-                                    homeLocationId: routeHomeId,
-                                    parent1: parent1Id,
-                                    parent2: parent2Id
-                                )
+                            .pickerStyle(.menu)
+                            .tint(Theme.accentAmber)
+                            Picker("Parent 2", selection: $parent2Id) {
+                                ForEach(caregivers) { caregiver in
+                                    Text("\(caregiver.displayName) · \(caregiver.role)").tag(Optional(caregiver.id))
+                                }
                             }
+                            .pickerStyle(.menu)
+                            .tint(Theme.accentAmber)
+                            Text(routeSummary)
+                                .font(Theme.captionFont)
+                                .foregroundStyle(Theme.textSecondary)
                         }
-                        Text(routeSummary)
-                            .font(Theme.captionFont)
-                            .foregroundStyle(Theme.textSecondary)
                     }
                 }
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+                .padding(.bottom, 28)
             }
-            .scrollContentBackground(.hidden)
-            .background(TwilightCanvas())
+            .background(TwilightBackground())
             .navigationTitle(teen?.displayName ?? "Teen")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }
                 }
             }
+            .overlay(alignment: .top) {
+                if showSaved {
+                    SavedToast()
+                        .padding(.top, 8)
+                        .transition(.opacity)
+                }
+            }
             .onAppear(perform: load)
+            .onChange(of: tonightCurfew) { _, newValue in
+                guard hydrated else { return }
+                Task {
+                    await model.saveTonightOverride(teenId: teenId, clock: clock(newValue))
+                    flashSaved()
+                }
+            }
+            .onChange(of: defaultHomeId) { _, newValue in
+                guard hydrated else { return }
+                Task {
+                    await model.saveDefaultHome(teenId: teenId, homeId: newValue)
+                    flashSaved()
+                }
+            }
+            .onChange(of: trackingMode) { _, _ in autosaveSafety() }
+            .onChange(of: privacyMinutes) { _, _ in autosaveSafety() }
+            .onChange(of: leaveAlert) { _, _ in autosaveSafety() }
+            .onChange(of: routeHomeId) { _, _ in
+                guard hydrated else { return }
+                hydrated = false
+                loadRoute()
+                DispatchQueue.main.async { hydrated = true }
+            }
+            .onChange(of: parent1Id) { _, _ in autosaveRoute() }
+            .onChange(of: parent2Id) { _, _ in autosaveRoute() }
         }
         .preferredColorScheme(.dark)
     }
@@ -117,6 +162,13 @@ struct TeenDetailView: View {
         model.destination(for: teenId)?.label ?? "Home"
     }
 
+    private var currentCurfewLabel: String {
+        if let curfew = model.teenState(for: teenId)?.night.effectiveCurfew {
+            return DemoStore.timeString(curfew)
+        }
+        return "—"
+    }
+
     private var routeSummary: String {
         let home = homes.first { $0.id == routeHomeId }?.label ?? "Primary Home"
         let p1 = caregivers.first { $0.id == parent1Id }?.displayName ?? "Parent 1"
@@ -124,13 +176,29 @@ struct TeenDetailView: View {
         return "At \(home): Parent 1 → \(p1), Parent 2 → \(p2)"
     }
 
+    private func labeled(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title)
+                .foregroundStyle(Theme.textSecondary)
+            Spacer()
+            Text(value)
+                .foregroundStyle(Theme.textPrimary)
+                .multilineTextAlignment(.trailing)
+        }
+        .font(Theme.labelFont)
+        .monospacedDigit()
+    }
+
     private func load() {
+        hydrated = false
         trackingMode = teen?.trackingMode ?? .alwaysOn
         privacyMinutes = teen?.privacyWindowMinutes ?? 30
         leaveAlert = teen?.alertOnLeaveAfterArrival ?? true
         defaultHomeId = teen?.defaultHomeLocationId
         routeHomeId = teen?.defaultHomeLocationId
+        tonightCurfew = model.teenState(for: teenId)?.night.effectiveCurfew ?? Date()
         loadRoute()
+        DispatchQueue.main.async { hydrated = true }
     }
 
     private func loadRoute() {
@@ -141,5 +209,46 @@ struct TeenDetailView: View {
         }
         parent1Id = route?.parent1CaregiverId ?? caregivers.first?.id
         parent2Id = route?.parent2CaregiverId ?? caregivers.dropFirst().first?.id
+    }
+
+    private func autosaveSafety() {
+        guard hydrated else { return }
+        Task {
+            await model.saveTeenSafety(
+                teenId: teenId,
+                trackingMode: trackingMode,
+                privacyWindowMinutes: privacyMinutes,
+                alertOnLeaveAfterArrival: leaveAlert
+            )
+            flashSaved()
+        }
+    }
+
+    private func autosaveRoute() {
+        guard hydrated else { return }
+        Task {
+            await model.saveCaregiverRoute(
+                teenId: teenId,
+                homeLocationId: routeHomeId,
+                parent1: parent1Id,
+                parent2: parent2Id
+            )
+            flashSaved()
+        }
+    }
+
+    private func flashSaved() {
+        withAnimation(.easeInOut(duration: 0.2)) { showSaved = true }
+        Task {
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            withAnimation(.easeInOut(duration: 0.25)) { showSaved = false }
+        }
+    }
+
+    private func clock(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        formatter.timeZone = TimeZone(identifier: model.activeFamily?.timezone ?? "America/Los_Angeles")
+        return formatter.string(from: date)
     }
 }

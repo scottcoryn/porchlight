@@ -19,13 +19,13 @@ struct ParentHomeView: View {
                     TonightParentView(tab: $model.parentTab)
                 }
             }
-            .padding(.bottom, 78)
             TwilightTabBar(selection: $model.parentTab)
         }
         .preferredColorScheme(.dark)
         .tint(Theme.accentAmber)
         .onAppear {
             if model.demoMode { demo.evaluate() }
+            Task { await model.maybeAutoStartLiveActivity() }
         }
     }
 
@@ -43,9 +43,6 @@ struct ParentHomeView: View {
 struct SleepReportView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var demo: DemoStore
-    @State private var morningEnabled = true
-    @State private var morningTime = MorningReportClock.defaultTime
-    @State private var morningPrefsReady = false
 
     var body: some View {
         NavigationStack {
@@ -57,7 +54,7 @@ struct SleepReportView: View {
                         .foregroundStyle(Color(hex: 0xFFB84D))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                    Text("Good morning")
+                    Text(morningTitle)
                         .font(.system(.title, design: .rounded, weight: .bold))
                         .foregroundStyle(Theme.textPrimary)
                         .lineLimit(1)
@@ -78,11 +75,10 @@ struct SleepReportView: View {
 
                     overnightLog
                     bypassQuietCard
-                    morningPrefsCard
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 12)
-                .padding(.bottom, 24)
+                .padding(.bottom, 104)
             }
             .background(
                 TwilightCanvas(
@@ -91,7 +87,6 @@ struct SleepReportView: View {
             )
             .toolbar(.hidden, for: .navigationBar)
         }
-        .onAppear(perform: loadMorningPrefs)
     }
 
     private var rows: [SleepReportRow] {
@@ -110,6 +105,8 @@ struct SleepReportView: View {
     }
 
     private var morningEmblem: String {
+        if hero.kind == .allSafe { return "StatusHomeSafe" }
+        if !allTeensArrived { return "StatusHeadingHome" }
         switch hero.kind {
         case .allSafe: return "StatusHomeSafe"
         case .summary: return "StatusOutTonight"
@@ -133,9 +130,22 @@ struct SleepReportView: View {
         }
     }
 
+    private var allTeensArrived: Bool {
+        !rows.isEmpty && rows.allSatisfy { $0.arrivedAt != nil }
+    }
+
+    private var morningTitle: String {
+        allTeensArrived ? "Good morning" : "Tonight in progress"
+    }
+
     private var morningHeadline: String {
+        if hero.kind == .allSafe { return "Everyone home safe and on time" }
+        if !allTeensArrived {
+            let arrived = rows.filter { $0.arrivedAt != nil }.count
+            return rows.isEmpty ? "Tonight in progress" : "\(arrived) of \(rows.count) home"
+        }
         switch hero.kind {
-        case .allSafe: return "Everyone home safe"
+        case .allSafe: return "Everyone home safe and on time"
         case .summary(let title): return title
         case .inProgress: return hero.title
         }
@@ -144,6 +154,10 @@ struct SleepReportView: View {
     private var morningDetail: String {
         if hero.kind == .allSafe, let last = rows.compactMap(\.arrivedAt).max() {
             return "Last arrival \(DemoStore.timeString(last)) · No calls needed"
+        }
+        if !allTeensArrived {
+            let arrived = rows.filter { $0.arrivedAt != nil }.count
+            return "\(arrived) of \(rows.count) home · Porchlight is still waiting on tonight's arrivals."
         }
         return hero.detail
     }
@@ -237,50 +251,6 @@ struct SleepReportView: View {
         return "\(streak) night\(streak == 1 ? "" : "s") on time in a row"
     }
 
-    private var morningPrefsCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Toggle("Morning Report Notification", isOn: $morningEnabled)
-                .tint(Theme.accentAmber)
-                .foregroundStyle(Theme.textPrimary)
-            if morningEnabled {
-                Picker("Delivery time", selection: $morningTime) {
-                    ForEach(MorningReportClock.slots, id: \.self) { slot in
-                        Text(MorningReportClock.display(slot)).tag(slot)
-                    }
-                }
-                .pickerStyle(.menu)
-                .tint(Theme.accentAmber)
-            }
-            if model.demoMode {
-                Button("Send Test Morning Notification") {
-                    Task { await model.sendDemoMorningReportNotification() }
-                }
-                .buttonStyle(PorchButtonStyle(filled: false))
-            }
-        }
-        .twilightGlassCard()
-        .onChange(of: morningEnabled) { _, enabled in
-            guard morningPrefsReady else { return }
-            Task { await model.saveMorningReportPrefs(enabled: enabled, time: morningTime) }
-        }
-        .onChange(of: morningTime) { _, time in
-            guard morningPrefsReady else { return }
-            Task { await model.saveMorningReportPrefs(enabled: morningEnabled, time: time) }
-        }
-    }
-
-    private func loadMorningPrefs() {
-        morningPrefsReady = false
-        if model.demoMode {
-            morningEnabled = demo.morningReportPushEnabled
-            morningTime = demo.morningReportTime
-        } else {
-            morningEnabled = model.morningReportPushEnabled
-            morningTime = model.morningReportTime
-        }
-        DispatchQueue.main.async { morningPrefsReady = true }
-    }
-
     private func arrivalSubtitle(_ row: SleepReportRow) -> String {
         guard row.arrivedAt != nil else { return "No arrival logged yet" }
         switch row.status {
@@ -348,7 +318,6 @@ struct TonightParentView: View {
                     .padding(.vertical, 14)
 
                     teenStatusCard
-                    liveActivityCard
                     metricTiles
 
                     if model.parentTeens.contains(where: {
@@ -360,10 +329,13 @@ struct TonightParentView: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
-                .padding(.bottom, 24)
+                .padding(.bottom, 104)
             }
             .background(TwilightCanvas())
             .toolbar(.hidden, for: .navigationBar)
+            .onAppear {
+                Task { await model.maybeAutoStartLiveActivity() }
+            }
             .sheet(isPresented: $showAddTeen) { AddTeenView() }
             .sheet(isPresented: Binding(
                 get: { detailTeenId != nil },
@@ -743,46 +715,6 @@ struct TonightParentView: View {
         let count = model.parentTeens.count
         if count <= 1 { return "On time in a row" }
         return "All \(count) on time"
-    }
-
-    private var liveActivityCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Live Activity")
-                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                        .foregroundStyle(Theme.textPrimary)
-                        .lineLimit(1)
-                    Text("Lock Screen & Dynamic Island")
-                        .font(.caption)
-                        .foregroundStyle(Theme.textSecondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                Button(model.liveActivity.isActive ? "Stop" : "Start") {
-                    Task {
-                        if model.liveActivity.isActive {
-                            await model.endLiveActivity()
-                        } else {
-                            await model.startLiveActivity()
-                        }
-                    }
-                }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(Theme.onAccent)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(Theme.accentAmber, in: Capsule())
-                .buttonStyle(.plain)
-                .accessibilityLabel(model.liveActivity.isActive ? "Stop Live Activity" : "Start Live Activity")
-            }
-            if let error = model.liveActivity.lastError {
-                Text(error)
-                    .font(Theme.captionFont)
-                    .foregroundStyle(Theme.statusAlert)
-            }
-        }
-        .twilightGlassCard(padding: 14)
     }
 
     private var acknowledgeButtons: some View {
