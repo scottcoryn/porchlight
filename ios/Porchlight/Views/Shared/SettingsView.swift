@@ -4,6 +4,7 @@ struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var demo: DemoStore
     @State private var showPaywall = false
+    @State private var showWakeUpSetup = false
     @State private var morningEnabled = true
     @State private var morningTime = MorningReportClock.defaultTime
     @State private var morningPrefsReady = false
@@ -17,6 +18,7 @@ struct SettingsView: View {
             }
         }
         .sheet(isPresented: $showPaywall) { PaywallView() }
+        .sheet(isPresented: $showWakeUpSetup) { WakeUpSetupView() }
         .onAppear {
             morningPrefsReady = false
             loadMorningPrefs()
@@ -71,6 +73,18 @@ struct SettingsView: View {
                 .onChange(of: morningTime) { _, time in
                     guard morningPrefsReady else { return }
                     Task { await model.saveMorningReportPrefs(enabled: morningEnabled, time: time) }
+                }
+
+                GlassSection(title: "Wake-up phone") {
+                    labeled("Current number", model.phoneE164.isEmpty ? "Not set" : model.phoneE164)
+                    Text(WakeUpPhoneHydration.destinationCaption(model.phoneE164))
+                        .font(Theme.captionFont)
+                        .foregroundStyle(Theme.textSecondary)
+                    Button("Wake-up call setup") {
+                        showWakeUpSetup = true
+                    }
+                    .font(Theme.buttonFont)
+                    .foregroundStyle(Theme.accentAmber)
                 }
 
                 GlassSection(title: "Live Activity") {

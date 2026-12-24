@@ -5,6 +5,8 @@ struct WakeUpSetupView: View {
     @EnvironmentObject private var model: AppModel
     @State private var testMessage: String?
     @State private var exportError: String?
+    @State private var phoneDraft = ""
+    @State private var savingPhone = false
 
     var body: some View {
         NavigationStack {
@@ -59,10 +61,25 @@ struct WakeUpSetupView: View {
                     .tint(Theme.accentAmber)
                     .foregroundStyle(Theme.textPrimary)
 
+                    wakeUpPhoneCard
+
+                    Text(WakeUpPhoneHydration.destinationCaption(model.phoneE164))
+                        .font(Theme.bodyFont)
+                        .foregroundStyle(model.phoneE164.isEmpty ? Theme.statusAlert : Theme.textPrimary)
+                        .monospacedDigit()
+
                     Button("Send Test Wake-Up Call") {
                         Task { await sendTest() }
                     }
                     .buttonStyle(PorchButtonStyle(filled: false))
+                    .disabled(model.phoneE164.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .opacity(model.phoneE164.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.55 : 1)
+
+                    if model.phoneE164.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("Save a wake-up phone before sending a test call.")
+                            .font(Theme.captionFont)
+                            .foregroundStyle(Theme.textSecondary)
+                    }
 
                     if let testMessage {
                         Text(testMessage)
@@ -74,6 +91,52 @@ struct WakeUpSetupView: View {
             }
             .background(TwilightCanvas())
             .navigationTitle("Emergency Bypass")
+            .onAppear {
+                if phoneDraft.isEmpty {
+                    phoneDraft = model.phoneE164
+                }
+            }
+            .onChange(of: model.phoneE164) { _, newValue in
+                if phoneDraft.isEmpty {
+                    phoneDraft = newValue
+                }
+            }
+        }
+    }
+
+    private var wakeUpPhoneCard: some View {
+        PorchCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Your wake-up phone")
+                    .font(Theme.headlineFont)
+                    .foregroundStyle(Theme.textPrimary)
+                Text("Porchlight dials this number for missed-curfew wake-up calls and the test call.")
+                    .font(Theme.captionFont)
+                    .foregroundStyle(Theme.textSecondary)
+                TextField("10-digit phone", text: $phoneDraft)
+                    .keyboardType(.phonePad)
+                    .textContentType(.telephoneNumber)
+                    .twilightGlassField()
+                Button(savingPhone ? "Saving…" : "Save wake-up phone") {
+                    Task { await savePhone() }
+                }
+                .buttonStyle(PorchButtonStyle())
+                .disabled(savingPhone)
+                if let message = model.wakeUpPhoneSaveMessage {
+                    Text(message)
+                        .font(Theme.captionFont)
+                        .foregroundStyle(model.wakeUpPhoneSaveFailed ? Theme.statusAlert : Theme.statusSafe)
+                }
+            }
+        }
+    }
+
+    private func savePhone() async {
+        savingPhone = true
+        defer { savingPhone = false }
+        let saved = await model.saveWakeUpPhone(phoneDraft)
+        if saved {
+            phoneDraft = model.phoneE164
         }
     }
 

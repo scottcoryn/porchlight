@@ -1,59 +1,98 @@
 import { handleCors, jsonResponse } from "../_shared/cors.ts";
-import { requireUser, serviceClient } from "../_shared/supabase.ts";
 import { parentIds, pushToUsers } from "../_shared/notify.ts";
-import { nightDateFor } from "../_shared/time.ts";
+import { handleRequestExtension, type RequestExtensionDeps } from "../_shared/request_extension.ts";
+import { requireUser, serviceClient } from "../_shared/supabase.ts";
+
+function depsFor(admin: ReturnType<typeof serviceClient>): RequestExtensionDeps {
+  return {
+    now: () => new Date(),
+    getTeen: async (userId) => {
+      const { data, error } = await admin
+        .from("teens")
+        .select("user_id, family_id, weeknight_curfew, weekend_curfew")
+        .eq("user_id", userId)
+        .maybeSingle();
+      return { data, error };
+    },
+    getFamily: async (familyId) => {
+      const { data, error } = await admin
+        .from("families")
+        .select("timezone")
+        .eq("id", familyId)
+        .maybeSingle();
+      return { data, error };
+    },
+    getOverride: async (teenId, nightDate) => {
+      const { data, error } = await admin
+        .from("curfew_overrides")
+        .select("curfew_time")
+        .eq("teen_id", teenId)
+        .eq("night_date", nightDate)
+        .maybeSingle();
+      return { data, error };
+    },
+    getNight: async (teenId, nightDate) => {
+      const { data, error } = await admin
+        .from("nights")
+        .select("id")
+        .eq("teen_id", teenId)
+        .eq("night_date", nightDate)
+        .maybeSingle();
+      return { data, error };
+    },
+    insertNight: async (row) => {
+      const { data, error } = await admin.from("nights").insert(row).select("id").single();
+      return { data, error };
+    },
+    getPendingExtension: async (teenId, nightId) => {
+      const { data, error } = await admin
+        .from("extension_requests")
+        .select("id, teen_id, night_id, requested_minutes, status")
+        .eq("teen_id", teenId)
+        .eq("night_id", nightId)
+        .eq("status", "pending")
+        .maybeSingle();
+      return { data, error };
+    },
+    insertExtension: async (row) => {
+      const { data, error } = await admin
+        .from("extension_requests")
+        .insert(row)
+        .select("id, teen_id, night_id, requested_minutes, status")
+        .single();
+      return { data, error };
+    },
+    getDisplayName: async (userId) => {
+      const { data, error } = await admin.from("profiles").select("display_name").eq("id", userId).maybeSingle();
+      return { data: data?.display_name ?? null, error };
+    },
+    parentUserIds: async (familyId) => {
+      try {
+        const parents = await parentIds(admin, familyId);
+        return { data: parents.map((parent) => parent.user_id), error: null };
+      } catch (error) {
+        return { data: [], error: { message: error instanceof Error ? error.message : String(error) } };
+      }
+    },
+    pushParents: async (userIds, teenName, requestId, teenId) => {
+      await pushToUsers(admin, userIds, {
+        title: "Extension request",
+        body: `${teenName} asked for 15 more minutes.`,
+        category: "EXTENSION_REQUEST",
+        interruptionLevel: "time-sensitive",
+        data: { request_id: requestId, teen_id: teenId },
+      });
+    },
+  };
+}
 
 Deno.serve(async (req) => {
   const cors = handleCors(req);
   if (cors) return cors;
   try {
     const { user } = await requireUser(req);
-    const admin = serviceClient();
-    const { data: teen } = await admin
-      .from("teens")
-      .select("user_id, family_id")
-      .eq("user_id", user.id)
-      .maybeSingle();
-    if (!teen) return jsonResponse({ error: "Only a teen can request an extension" }, 403);
-
-    const { data: family } = await admin.from("families").select("timezone").eq("id", teen.family_id).single();
-    const nightDate = nightDateFor(new Date(), family?.timezone ?? "America/Los_Angeles");
-
-    let { data: night } = await admin
-      .from("nights")
-      .select("*")
-      .eq("teen_id", user.id)
-      .eq("night_date", nightDate)
-      .maybeSingle();
-
-    if (!night) {
-      const inserted = await admin.from("nights").insert({
-        teen_id: user.id,
-        family_id: teen.family_id,
-        night_date: nightDate,
-        effective_curfew_at: new Date().toISOString(),
-      }).select().single();
-      night = inserted.data;
-    }
-
-    const { data: request, error } = await admin.from("extension_requests").insert({
-      teen_id: user.id,
-      night_id: night!.id,
-      requested_minutes: 15,
-    }).select().single();
-    if (error) return jsonResponse({ error: error.message }, 400);
-
-    const parents = await parentIds(admin, teen.family_id);
-    const { data: profile } = await admin.from("profiles").select("display_name").eq("id", user.id).single();
-    await pushToUsers(admin, parents.map((p) => p.user_id), {
-      title: "Extension request",
-      body: `${profile?.display_name ?? "Your teen"} asked for 15 more minutes.`,
-      category: "EXTENSION_REQUEST",
-      interruptionLevel: "time-sensitive",
-      data: { request_id: request.id, teen_id: user.id },
-    });
-
-    return jsonResponse({ request });
+    const result = await handleRequestExtension(user.id, depsFor(serviceClient()));
+    return jsonResponse(result.body, result.status);
   } catch (error) {
     if (error instanceof Response) return error;
     return jsonResponse({ error: String(error) }, 500);

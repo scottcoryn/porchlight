@@ -3,6 +3,7 @@ import SwiftUI
 struct TeenHomeView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var demo: DemoStore
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         NavigationStack {
@@ -91,13 +92,21 @@ struct TeenHomeView: View {
                                     .foregroundStyle(Theme.textSecondary)
                                 Button("On my way") { markOnMyWay() }
                                     .buttonStyle(PorchButtonStyle())
-                                Button("Ask for 15 min") { requestExtension() }
+                                Button(extensionButtonTitle) { requestExtension() }
                                     .buttonStyle(PorchButtonStyle(filled: false))
+                                    .disabled(!canRequestExtension)
                             }
                         }
                     } else {
-                        Button("Ask for 15 min") { requestExtension() }
+                        Button(extensionButtonTitle) { requestExtension() }
                             .buttonStyle(PorchButtonStyle(filled: false))
+                            .disabled(!canRequestExtension)
+                    }
+
+                    if let extensionStatus {
+                        Text(extensionStatus)
+                            .font(Theme.bodyFont)
+                            .foregroundStyle(model.extensionRequestFailed ? Theme.statusAlert : Color(hex: 0x5A657A))
                     }
 
                     if model.demoMode {
@@ -119,6 +128,10 @@ struct TeenHomeView: View {
                 await model.refreshFamilyIfNeeded(force: true)
             }
             .onAppear {
+                Task { await model.refreshFamilyIfNeeded() }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active else { return }
                 Task { await model.refreshFamilyIfNeeded() }
             }
             .toolbar {
@@ -190,12 +203,34 @@ struct TeenHomeView: View {
         model.demoMode && previewState?.night.nudgeSentAt != nil && !isHome
     }
 
+    private var hasPendingExtension: Bool {
+        previewState?.pendingExtension?.status == "pending"
+    }
+
+    private var canRequestExtension: Bool {
+        ExtensionRequestFeedback.canRequest(
+            isSending: model.extensionRequestSending,
+            hasPending: hasPendingExtension
+        )
+    }
+
+    private var extensionButtonTitle: String {
+        ExtensionRequestFeedback.buttonTitle(
+            isSending: model.extensionRequestSending,
+            hasPending: hasPendingExtension
+        )
+    }
+
+    private var extensionStatus: String? {
+        ExtensionRequestFeedback.statusMessage(
+            isSending: model.extensionRequestSending,
+            hasPending: hasPendingExtension,
+            error: model.extensionRequestFailed ? model.extensionRequestMessage : nil
+        ) ?? (hasPendingExtension ? ExtensionRequestFeedback.pendingMessage : model.extensionRequestMessage)
+    }
+
     private func requestExtension() {
-        if model.demoMode {
-            demo.requestExtension(teenId: demo.previewTeenId)
-            return
-        }
-        Task { _ = try? await APIClient.shared.invoke("request-extension") }
+        Task { await model.requestExtension() }
     }
 
     private func markOnMyWay() {

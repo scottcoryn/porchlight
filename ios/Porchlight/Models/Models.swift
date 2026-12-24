@@ -135,6 +135,7 @@ struct HomeLocation: Identifiable, Codable, Equatable {
 
 struct Caregiver: Identifiable, Codable, Equatable {
     var id: UUID
+    var userId: UUID? = nil
     var displayName: String
     var role: String
     var phoneE164: String?

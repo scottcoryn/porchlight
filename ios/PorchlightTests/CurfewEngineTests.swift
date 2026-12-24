@@ -27,6 +27,78 @@ final class CurfewEngineTests: XCTestCase {
         XCTAssertEqual(address.composed, "1 Dr Carlton B Goodlett Pl, San Francisco, CA 94102")
     }
 
+    func testPhoneNumberFormatterNormalizesUSAndE164AndRejectsInvalidInput() {
+        XCTAssertEqual(PhoneNumberFormatter.normalizeE164("4155550100"), "+14155550100")
+        XCTAssertEqual(PhoneNumberFormatter.normalizeE164("(415) 555-0100"), "+14155550100")
+        XCTAssertEqual(PhoneNumberFormatter.normalizeE164("14155550100"), "+14155550100")
+        XCTAssertEqual(PhoneNumberFormatter.normalizeE164("+14155550100"), "+14155550100")
+        XCTAssertEqual(PhoneNumberFormatter.normalizeE164("+442071838750"), "+442071838750")
+        XCTAssertNil(PhoneNumberFormatter.normalizeE164(""))
+        XCTAssertNil(PhoneNumberFormatter.normalizeE164("123"))
+        XCTAssertNil(PhoneNumberFormatter.normalizeE164("+0123"))
+        XCTAssertEqual(PhoneNumberFormatter.validationMessage(""), PhoneNumberFormatter.emptyMessage)
+        XCTAssertEqual(PhoneNumberFormatter.validationMessage("123"), PhoneNumberFormatter.invalidMessage)
+        XCTAssertNil(PhoneNumberFormatter.validationMessage("4155550100"))
+    }
+
+    func testWakeUpPhoneHydrationAndDualDestinationSaveState() {
+        XCTAssertEqual(
+            WakeUpPhoneHydration.resolvedPhone(profilePhone: "+14155550100", caregiverPhone: "+14155550999"),
+            "+14155550100"
+        )
+        XCTAssertEqual(
+            WakeUpPhoneHydration.resolvedPhone(profilePhone: "  ", caregiverPhone: "+14155550999"),
+            "+14155550999"
+        )
+        XCTAssertEqual(WakeUpPhoneHydration.resolvedPhone(profilePhone: nil, caregiverPhone: nil), "")
+        XCTAssertEqual(WakeUpPhoneHydration.destinationCaption(""), "No wake-up phone saved yet")
+        XCTAssertEqual(WakeUpPhoneHydration.destinationCaption("+14155550100"), "Calls will dial +14155550100")
+
+        let saved = WakeUpPhoneSaveResult.outcome(
+            normalizedPhone: "+14155550100",
+            profileError: nil,
+            caregiverError: nil
+        )
+        XCTAssertTrue(saved.didSave)
+        XCTAssertEqual(saved.message, "Wake-up phone saved. Calls will dial +14155550100.")
+
+        let profileFailed = WakeUpPhoneSaveResult.outcome(
+            normalizedPhone: "+14155550100",
+            profileError: "permission denied for table profiles",
+            caregiverError: nil
+        )
+        XCTAssertFalse(profileFailed.didSave)
+        XCTAssertEqual(profileFailed.message, "permission denied for table profiles")
+
+        let caregiverFailed = WakeUpPhoneSaveResult.outcome(
+            normalizedPhone: "+14155550100",
+            profileError: nil,
+            caregiverError: "permission denied for table caregivers"
+        )
+        XCTAssertFalse(caregiverFailed.didSave)
+        XCTAssertEqual(caregiverFailed.message, "permission denied for table caregivers")
+    }
+
+    func testTeenExtensionRequestFeedbackAndDuplicateGuard() {
+        XCTAssertTrue(ExtensionRequestFeedback.canRequest(isSending: false, hasPending: false))
+        XCTAssertFalse(ExtensionRequestFeedback.canRequest(isSending: true, hasPending: false))
+        XCTAssertFalse(ExtensionRequestFeedback.canRequest(isSending: false, hasPending: true))
+        XCTAssertEqual(ExtensionRequestFeedback.buttonTitle(isSending: true, hasPending: false), "Sending…")
+        XCTAssertEqual(ExtensionRequestFeedback.buttonTitle(isSending: false, hasPending: true), "Waiting for parent")
+        XCTAssertEqual(
+            ExtensionRequestFeedback.statusMessage(isSending: false, hasPending: true, error: nil),
+            "Requested +15 min — waiting for parent"
+        )
+        XCTAssertEqual(
+            ExtensionRequestFeedback.statusMessage(isSending: false, hasPending: false, error: "Only a teen can request an extension"),
+            "Only a teen can request an extension"
+        )
+        XCTAssertEqual(
+            ExtensionRequestFeedback.statusMessage(isSending: true, hasPending: false, error: nil),
+            "Sending request…"
+        )
+    }
+
     func testWakeUpPhoneIsOptionalAndNormalizesTenDigits() {
         XCTAssertNil(PhoneValidator.validationMessage(""))
         XCTAssertNil(PhoneValidator.normalizedOptionalE164(""))

@@ -79,6 +79,18 @@ Deno.test("family timezone update grant lets a parent patch only families.timezo
   assertEquals(timezoneGrant.includes("to anon"), false);
 });
 
+Deno.test("wake-up phone grants let a parent update profile and caregiver phones", async () => {
+  const phoneGrant = await Deno.readTextFile(
+    new URL("../migrations/20261224190000_wakeup_phone_write_grants.sql", import.meta.url),
+  );
+  assertStringIncludes(phoneGrant, "grant update (phone_e164) on table public.profiles to authenticated;");
+  assertStringIncludes(phoneGrant, "grant insert on table public.caregivers to authenticated;");
+  assertStringIncludes(phoneGrant, "grant update (phone_e164) on table public.caregivers to authenticated;");
+  assertEquals(phoneGrant.includes("grant update on table public.profiles to authenticated"), false);
+  assertEquals(phoneGrant.includes("grant update on table public.caregivers to authenticated"), false);
+  assertEquals(phoneGrant.includes("to anon"), false);
+});
+
 Deno.test("create-family authenticates the caller JWT and writes with the service role", () => {
   assertStringIncludes(createFamily, "requireUser(req)");
   assertStringIncludes(createFamily, "serviceClient()");
