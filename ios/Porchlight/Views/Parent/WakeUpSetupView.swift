@@ -173,7 +173,10 @@ struct WakeUpSetupView: View {
 
     private func sendTest() async {
         if model.demoMode {
-            testMessage = "Demo Mode: a test wake-up call would ring \(alertNumber). On a real phone, confirm it breaks through Silent Mode."
+            testMessage = WakeUpPhoneHydration.demoTestCallMessage(
+                destination: model.phoneE164,
+                alertNumber: alertNumber
+            )
             return
         }
         do {

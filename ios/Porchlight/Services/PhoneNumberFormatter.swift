@@ -47,6 +47,12 @@ enum WakeUpPhoneHydration {
         if trimmed.isEmpty { return "No wake-up phone saved yet" }
         return "Calls will dial \(trimmed)"
     }
+
+    static func demoTestCallMessage(destination: String, alertNumber: String) -> String {
+        let phone = destination.trimmingCharacters(in: .whitespacesAndNewlines)
+        if phone.isEmpty { return "Save a wake-up phone before sending a test call." }
+        return "Demo Mode: a test wake-up call would dial \(phone) from \(alertNumber). On a real phone, confirm it breaks through Silent Mode."
+    }
 }
 
 enum WakeUpPhoneSaveResult: Equatable {

@@ -54,6 +54,21 @@ final class CurfewEngineTests: XCTestCase {
         XCTAssertEqual(WakeUpPhoneHydration.destinationCaption(""), "No wake-up phone saved yet")
         XCTAssertEqual(WakeUpPhoneHydration.destinationCaption("+14155550100"), "Calls will dial +14155550100")
 
+        let demoMessage = WakeUpPhoneHydration.demoTestCallMessage(
+            destination: "+14155550100",
+            alertNumber: "+15555550999"
+        )
+        XCTAssertEqual(
+            demoMessage,
+            "Demo Mode: a test wake-up call would dial +14155550100 from +15555550999. On a real phone, confirm it breaks through Silent Mode."
+        )
+        XCTAssertTrue(demoMessage.contains("dial +14155550100 from +15555550999"))
+        XCTAssertFalse(demoMessage.contains("dial +15555550999 from +14155550100"))
+        XCTAssertEqual(
+            WakeUpPhoneHydration.demoTestCallMessage(destination: "  ", alertNumber: "+15555550999"),
+            "Save a wake-up phone before sending a test call."
+        )
+
         XCTAssertEqual(WakeUpPhoneSaveResult.rpcName, "set_own_wakeup_phone")
         XCTAssertEqual(
             WakeUpPhoneSaveResult.rpcBody(normalizedPhone: "+14155550100"),
