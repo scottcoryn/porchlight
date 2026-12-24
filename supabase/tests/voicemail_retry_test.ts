@@ -506,6 +506,11 @@ Deno.test("voicemail retry migration stays service-role only and scopes AMD to c
   assertStringIncludes(migration, "parent1_retry_active");
   assertStringIncludes(migration, "voice_parent1_blocks_parent2");
   assertStringIncludes(migration, "revoke all on function public.voice_parent1_blocks_parent2(uuid) from public, anon, authenticated;");
+  assertStringIncludes(migration, "Canonical lock order for every voicemail RPC on a night:");
+  assertStringIncludes(migration, "escalations row FOR UPDATE, after inserting a placeholder if missing");
+  assertStringIncludes(migration, "nights row FOR UPDATE");
+  assertStringIncludes(migration, "voice_call_attempts rows FOR UPDATE, in parent_slot then attempt order");
+  assertEquals(migration.includes("pg_advisory_xact_lock"), false);
   assertEquals(migration.includes("to anon"), false);
   assertEquals(migration.includes("'fax'"), false);
   assertStringIncludes(placeCall, 'body.set("MachineDetection", "Enable")');

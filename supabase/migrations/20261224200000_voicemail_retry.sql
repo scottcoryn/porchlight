@@ -2,6 +2,18 @@
 -- Edge Functions use the service role. anon and authenticated get no access.
 -- Writes are monotonic: a late REST return cannot lower attempt numbers,
 -- replace a newer CallSid, or clear acknowledgement, voicemail, or retry state.
+--
+-- Canonical lock order for every voicemail RPC on a night:
+--   1. escalations row FOR UPDATE, after inserting a placeholder if missing
+--   2. nights row FOR UPDATE
+--   3. voice_call_attempts rows FOR UPDATE, in parent_slot then attempt order
+-- Per-slot advisory locks are not used. The escalations and nights row locks
+-- already serialize Parent 1, Parent 2, retry claims, acknowledgement checks,
+-- bind/fail/answer/terminal writes, and recovery for that night.
+-- recover_voice_call_work and recover_stale_voice_dispatches take one night_id
+-- and scan parent slots in order 1 then 2. They do not scan multiple nights.
+-- Acknowledgement writers update escalations before nights, matching this order.
+-- Do not take attempt-row locks, or update escalations, before this order.
 
 alter table public.escalations
   add column if not exists parent1_call_attempts smallint not null default 0,
@@ -135,8 +147,9 @@ as $$
   );
 $$;
 
--- Lock acknowledgement stores in the same order as press-1 and in-app ack writes:
--- escalations first, then nights. Insert a placeholder escalation so the lock exists.
+-- Lock acknowledgement stores in the canonical order: escalations, then nights.
+-- Insert a placeholder escalation so the lock exists. Call this before any
+-- voice_call_attempts FOR UPDATE or escalations write.
 create or replace function public.voice_lock_ack_stores(p_night_id uuid)
 returns void
 language plpgsql
@@ -176,9 +189,7 @@ begin
     return jsonb_build_object('ok', false, 'claimed', false, 'reason', 'invalid_attempt');
   end if;
 
-  perform pg_advisory_xact_lock(hashtextextended(p_night_id::text || ':' || p_parent_slot::text, 2));
-
-  -- Serialize the initial claim with press-1 and in-app acknowledgement writes.
+  -- Serialize the initial claim with press-1, in-app acknowledgement, and recovery.
   perform public.voice_lock_ack_stores(p_night_id);
 
   if public.voice_night_acknowledged(p_night_id) then
@@ -276,7 +287,7 @@ begin
     return jsonb_build_object('ok', false, 'reason', 'invalid_bind');
   end if;
 
-  perform pg_advisory_xact_lock(hashtextextended(p_night_id::text || ':' || p_parent_slot::text, 2));
+  perform public.voice_lock_ack_stores(p_night_id);
 
   select call_sid into v_existing
     from public.voice_call_attempts
@@ -408,7 +419,7 @@ begin
     return jsonb_build_object('ok', false, 'reason', 'invalid_answer');
   end if;
 
-  perform pg_advisory_xact_lock(hashtextextended(p_night_id::text || ':' || p_parent_slot::text, 2));
+  perform public.voice_lock_ack_stores(p_night_id);
 
   select * into v_attempt
     from public.voice_call_attempts
@@ -501,7 +512,7 @@ begin
     return jsonb_build_object('ok', false, 'reason', 'unconfirmed_terminal');
   end if;
 
-  perform pg_advisory_xact_lock(hashtextextended(p_night_id::text || ':' || p_parent_slot::text, 2));
+  perform public.voice_lock_ack_stores(p_night_id);
 
   select * into v_attempt
     from public.voice_call_attempts
@@ -585,9 +596,7 @@ begin
     return jsonb_build_object('retry', false, 'reason', 'invalid_claim');
   end if;
 
-  perform pg_advisory_xact_lock(hashtextextended(p_night_id::text || ':' || p_parent_slot::text, 2));
-
-  -- Serialize retry claims with press-1 and in-app acknowledgement writes.
+  -- Serialize retry claims with press-1, in-app acknowledgement, and recovery.
   perform public.voice_lock_ack_stores(p_night_id);
 
   select * into v_attempt
@@ -782,7 +791,6 @@ begin
     return jsonb_build_object('ok', false, 'match', false, 'reason', 'invalid_recipient');
   end if;
 
-  perform pg_advisory_xact_lock(hashtextextended(p_night_id::text || ':' || p_parent_slot::text, 2));
   perform public.voice_lock_ack_stores(p_night_id);
 
   select called_to into v_original
@@ -843,7 +851,7 @@ begin
     return jsonb_build_object('ok', false, 'applied', false, 'reason', 'invalid_fail');
   end if;
 
-  perform pg_advisory_xact_lock(hashtextextended(p_night_id::text || ':' || p_parent_slot::text, 2));
+  perform public.voice_lock_ack_stores(p_night_id);
 
   select * into v_attempt
     from public.voice_call_attempts
@@ -935,10 +943,10 @@ begin
     return jsonb_build_object('ok', false, 'recovered', false);
   end if;
 
+  perform public.voice_lock_ack_stores(p_night_id);
+
   foreach v_slot in array array[1, 2]::smallint[]
   loop
-    perform pg_advisory_xact_lock(hashtextextended(p_night_id::text || ':' || v_slot::text, 2));
-
     select * into v_attempt
       from public.voice_call_attempts
      where night_id = p_night_id
@@ -1014,8 +1022,6 @@ begin
 
   foreach v_slot in array array[1, 2]::smallint[]
   loop
-    perform pg_advisory_xact_lock(hashtextextended(p_night_id::text || ':' || v_slot::text, 2));
-
     select * into v_attempt
       from public.voice_call_attempts
      where night_id = p_night_id
