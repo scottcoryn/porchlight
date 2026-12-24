@@ -78,10 +78,17 @@ class EvaluateAdmin {
   parent2CallAt: string | null = null;
   parent2CallAttempts = 0;
   parent1Outcome: string | null = null;
+  parent1RetryOpen = false;
   parent1Phone = "+14155550100";
+  parent2Phone = "+14155550101";
+  includeParent2 = false;
+  staleParent1RetryOpen = false;
+  parent2CallAtWrites = 0;
+  beginSlots: number[] = [];
   beginClaimed = true;
   beginReason = "claimed";
   ackAfterBegin = false;
+  retryOpensAfterParent2Claim = false;
   recover: Row = { retries: [], pending_confirmations: [] };
   recipientMatch = true;
   ackDuringRouteLookup = false;
@@ -101,9 +108,30 @@ class EvaluateAdmin {
       return Promise.resolve({ data: { ok: true, ...this.recover }, error: null });
     }
     if (name === "begin_voice_attempt") {
+      const slot = Number(params.p_parent_slot ?? 1);
+      this.beginSlots.push(slot);
       if (this.ackAfterBegin) {
         this.nightStatus = "acknowledged";
         this.acknowledgedAt = NOW.toISOString();
+      }
+      if (slot === 2 && this.retryOpensAfterParent2Claim) {
+        this.parent1RetryOpen = true;
+        return Promise.resolve({
+          data: {
+            ok: true,
+            claimed: true,
+            reason: "claimed",
+            dispatch_token: "token-1",
+            attempt: 1,
+          },
+          error: null,
+        });
+      }
+      if (slot === 2 && (this.parent1RetryOpen || this.staleParent1RetryOpen)) {
+        return Promise.resolve({
+          data: { ok: true, claimed: false, reason: "parent1_retry_active", attempt: 1 },
+          error: null,
+        });
       }
       return Promise.resolve({
         data: {
@@ -157,6 +185,10 @@ class EvaluateAdmin {
     if (table === "escalations") {
       if (payload.acknowledged_at) this.acknowledgedAt = String(payload.acknowledged_at);
       if (payload.parent1_call_at) this.parent1CallAt = String(payload.parent1_call_at);
+      if (payload.parent2_call_at) {
+        this.parent2CallAt = String(payload.parent2_call_at);
+        this.parent2CallAtWrites += 1;
+      }
     }
     return { data: mode === "insert" ? { id: NIGHT } : null, error: null };
   }
@@ -187,6 +219,7 @@ class EvaluateAdmin {
       return [
         { id: TEEN, display_name: "Maya", phone_e164: null },
         { id: PARENT, display_name: "Parent", phone_e164: this.parent1Phone },
+        { id: "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee", display_name: "Parent 2", phone_e164: this.parent2Phone },
       ];
     }
     if (table === "curfew_overrides") return [];
@@ -222,7 +255,7 @@ class EvaluateAdmin {
         acknowledged_at: this.acknowledgedAt,
         parent1_call_outcome: this.parent1Outcome,
         parent2_call_outcome: null,
-        parent1_retry_open: this.parent2CallAt || this.parent1Outcome ? false : true,
+        parent1_retry_open: this.parent1RetryOpen,
         parent2_retry_open: false,
       }];
     }
@@ -230,7 +263,16 @@ class EvaluateAdmin {
       return [];
     }
     if (table === "family_members") {
-      return [{ family_id: FAMILY, user_id: PARENT, parent_slot: 1, role: "parent" }];
+      const members = [{ family_id: FAMILY, user_id: PARENT, parent_slot: 1, role: "parent" }];
+      if (this.includeParent2) {
+        members.push({
+          family_id: FAMILY,
+          user_id: "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+          parent_slot: 2,
+          role: "parent",
+        });
+      }
+      return members;
     }
     return [];
   }
@@ -467,6 +509,109 @@ Deno.test("evaluate recovered retry places no call when acknowledgement arrives 
   });
   assertEquals(admin.placed, []);
   assertEquals(admin.calls.includes("fail_voice_dispatch"), true);
+});
+
+Deno.test("evaluate Parent 2 does not call when a Parent 1 retry is already open", async () => {
+  const admin = new EvaluateAdmin();
+  admin.includeParent2 = true;
+  admin.parent1CallAt = "2026-12-24T21:07:00Z";
+  admin.parent1Outcome = "no_answer";
+  admin.parent1RetryOpen = true;
+  await evaluateAndPersist(asClient(admin), TEEN, NOW, {
+    placeCall: async (input) => {
+      admin.placed.push({ to: input.to, attempt: input.attempt ?? 1 });
+      return "CA-parent2";
+    },
+  });
+  assertEquals(admin.placed, []);
+  assertEquals(admin.beginSlots.includes(2), false);
+  assertEquals(admin.parent2CallAtWrites, 0);
+});
+
+Deno.test("evaluate Parent 2 claim stays blocked when a stale snapshot missed a Parent 1 retry", async () => {
+  const admin = new EvaluateAdmin();
+  admin.includeParent2 = true;
+  admin.parent1CallAt = "2026-12-24T21:07:00Z";
+  admin.parent1Outcome = "no_answer";
+  admin.parent1RetryOpen = false;
+  admin.staleParent1RetryOpen = true;
+  await evaluateAndPersist(asClient(admin), TEEN, NOW, {
+    placeCall: async (input) => {
+      admin.placed.push({ to: input.to, attempt: input.attempt ?? 1 });
+      return "CA-parent2";
+    },
+  });
+  assertEquals(admin.placed, []);
+  assertEquals(admin.beginSlots.includes(2), true);
+  assertEquals(admin.parent2CallAtWrites, 0);
+});
+
+Deno.test("evaluate places Parent 2 only after Parent 1 is finished and no retry is open", async () => {
+  const admin = new EvaluateAdmin();
+  admin.includeParent2 = true;
+  admin.parent1CallAt = "2026-12-24T21:07:00Z";
+  admin.parent1Outcome = "no_answer";
+  admin.parent1RetryOpen = false;
+  await evaluateAndPersist(asClient(admin), TEEN, NOW, {
+    placeCall: async (input) => {
+      admin.placed.push({ to: input.to, attempt: input.attempt ?? 1 });
+      return "CA-parent2";
+    },
+  });
+  assertEquals(admin.placed, [{ to: "+14155550101", attempt: 1 }]);
+  assertEquals(admin.beginSlots.includes(2), true);
+  assertEquals(admin.parent2CallAtWrites, 1);
+});
+
+Deno.test("evaluate Parent 2 place failure releases the claim without calling Parent 1", async () => {
+  const admin = new EvaluateAdmin();
+  admin.includeParent2 = true;
+  admin.parent1CallAt = "2026-12-24T21:07:00Z";
+  admin.parent1Outcome = "failed";
+  admin.parent1RetryOpen = false;
+  await evaluateAndPersist(asClient(admin), TEEN, NOW, {
+    placeCall: async () => {
+      throw new Error("twilio unavailable");
+    },
+  });
+  assertEquals(admin.placed, []);
+  assertEquals(admin.calls.includes("fail_voice_dispatch"), true);
+  assertEquals(admin.beginSlots.includes(1), false);
+});
+
+Deno.test("evaluate Parent 2 aborts when acknowledgement arrives before placeVoiceCall", async () => {
+  const admin = new EvaluateAdmin();
+  admin.includeParent2 = true;
+  admin.parent1CallAt = "2026-12-24T21:07:00Z";
+  admin.parent1Outcome = "no_answer";
+  admin.parent1RetryOpen = false;
+  admin.ackAfterBegin = true;
+  await evaluateAndPersist(asClient(admin), TEEN, NOW, {
+    placeCall: async (input) => {
+      admin.placed.push({ to: input.to, attempt: input.attempt ?? 1 });
+      return "CA-parent2";
+    },
+  });
+  assertEquals(admin.placed, []);
+  assertEquals(admin.calls.includes("fail_voice_dispatch"), true);
+});
+
+Deno.test("evaluate Parent 2 aborts when a Parent 1 retry opens after the claim", async () => {
+  const admin = new EvaluateAdmin();
+  admin.includeParent2 = true;
+  admin.parent1CallAt = "2026-12-24T21:07:00Z";
+  admin.parent1Outcome = "no_answer";
+  admin.parent1RetryOpen = false;
+  admin.retryOpensAfterParent2Claim = true;
+  await evaluateAndPersist(asClient(admin), TEEN, NOW, {
+    placeCall: async (input) => {
+      admin.placed.push({ to: input.to, attempt: input.attempt ?? 1 });
+      return "CA-parent2";
+    },
+  });
+  assertEquals(admin.placed, []);
+  assertEquals(admin.calls.includes("fail_voice_dispatch"), true);
+  assertEquals(admin.parent2CallAtWrites, 0);
 });
 
 Deno.test("evaluate recovery sweep invokes SQL close for an unclassified completed retry", async () => {

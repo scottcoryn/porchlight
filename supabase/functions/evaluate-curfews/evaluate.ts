@@ -462,6 +462,8 @@ export async function evaluateAndPersist(
       const parent = parents.find((p) => p.parent_slot === slot) ?? parents[slot - 1];
       const phone = caregiver?.phoneE164 ?? parent?.phone_e164 ?? null;
       let sid: string | null = null;
+      let claimed = false;
+      let beginReason = "";
       if (phone) {
         const begun = await admin.rpc("begin_voice_attempt", {
           p_night_id: nightId,
@@ -472,7 +474,8 @@ export async function evaluateAndPersist(
         if (begun.error) {
           throw new Error(begun.error.message ?? "begin_voice_attempt failed");
         }
-        const claimed = Boolean(begun.data?.claimed);
+        claimed = Boolean(begun.data?.claimed);
+        beginReason = String(begun.data?.reason ?? "");
         const dispatchToken = begun.data?.dispatch_token ? String(begun.data.dispatch_token) : null;
         if (claimed) {
           const nightAck = requireRead(
@@ -480,10 +483,24 @@ export async function evaluateAndPersist(
             "pre-dispatch night acknowledgement lookup",
           );
           const escalationAck = requireRead(
-            await admin.from("escalations").select("acknowledged_at").eq("night_id", nightId).maybeSingle(),
+            await admin
+              .from("escalations")
+              .select("acknowledged_at, parent1_retry_open")
+              .eq("night_id", nightId)
+              .maybeSingle(),
             "pre-dispatch escalation acknowledgement lookup",
           );
-          if (nightAck?.status === "acknowledged" || escalationAck?.acknowledged_at) {
+          const parent1StillActive = slot === 2 && Boolean(escalationAck?.parent1_retry_open);
+          if (parent1StillActive) {
+            claimed = false;
+            beginReason = "parent1_retry_active";
+            await admin.rpc("fail_voice_dispatch", {
+              p_night_id: nightId,
+              p_parent_slot: slot,
+              p_attempt: 1,
+              p_dispatch_token: dispatchToken,
+            });
+          } else if (nightAck?.status === "acknowledged" || escalationAck?.acknowledged_at) {
             await admin.rpc("fail_voice_dispatch", {
               p_night_id: nightId,
               p_parent_slot: slot,
@@ -523,10 +540,19 @@ export async function evaluateAndPersist(
           }
         }
       }
-      const patch = slot === 1
-        ? { parent1_call_at: now.toISOString() }
-        : { parent2_call_at: now.toISOString() };
-      await admin.from("escalations").upsert({ night_id: nightId, ...patch });
+      // A refused Parent 2 claim must not stamp parent2_call_at, or Parent 1
+      // retries would be closed while Parent 2 never actually started.
+      const parent2Blocked = slot === 2 && !claimed && (
+        beginReason === "parent1_retry_active" ||
+        beginReason === "acknowledged" ||
+        beginReason === "sequence_closed"
+      );
+      if (!parent2Blocked) {
+        const patch = slot === 1
+          ? { parent1_call_at: now.toISOString() }
+          : { parent2_call_at: now.toISOString() };
+        await admin.from("escalations").upsert({ night_id: nightId, ...patch });
+      }
     }
 
     if (action.type === "stop_escalation") {

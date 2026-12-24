@@ -503,6 +503,9 @@ Deno.test("voicemail retry migration stays service-role only and scopes AMD to c
   assertStringIncludes(migration, "voice_call_terminal_confirmed");
   assertStringIncludes(migration, "unconfirmed_terminal");
   assertStringIncludes(migration, "sequence_closed");
+  assertStringIncludes(migration, "parent1_retry_active");
+  assertStringIncludes(migration, "voice_parent1_blocks_parent2");
+  assertStringIncludes(migration, "revoke all on function public.voice_parent1_blocks_parent2(uuid) from public, anon, authenticated;");
   assertEquals(migration.includes("to anon"), false);
   assertEquals(migration.includes("'fax'"), false);
   assertStringIncludes(placeCall, 'body.set("MachineDetection", "Enable")');
@@ -573,6 +576,69 @@ Deno.test("overlapping initial claims place only one first call", () => {
   assertEquals(first.claimed, true);
   assertEquals(second.claimed, false);
   assertEquals(runtime.attempts.filter((row) => row.attempt === 1).length, 1);
+});
+
+Deno.test("Order A: Parent 2 claim first blocks a later Parent 1 retry", async () => {
+  const runtime = new MemoryVoiceRuntime();
+  runtime.recordInitialCall("night-1", "CA1");
+  await runtime.recordAnswer({
+    nightId: "night-1",
+    parentSlot: 1,
+    attempt: 1,
+    callSid: "CA1",
+    answeredBy: "machine_start",
+  });
+  await runtime.recordTerminal({
+    nightId: "night-1",
+    parentSlot: 1,
+    attempt: 1,
+    callSid: "CA1",
+    callStatus: "completed",
+  });
+  const parent2 = runtime.begin("night-1", 2, 1, "+14155550101");
+  assertEquals(parent2.claimed, true);
+  const retry = await runtime.claimRetry({
+    nightId: "night-1",
+    parentSlot: 1,
+    callSid: "CA1",
+    answeredBy: "machine_start",
+  });
+  assertEquals(retry.retry, false);
+  assertEquals(retry.reason, "sequence_closed");
+  assertEquals(runtime.attempts.filter((row) => row.parentSlot === 1).length, 1);
+  assertEquals(runtime.placed, []);
+});
+
+Deno.test("Order B: Parent 1 retry claim first blocks Parent 2", async () => {
+  const runtime = new MemoryVoiceRuntime();
+  runtime.recordInitialCall("night-1", "CA1");
+  await runtime.recordAnswer({
+    nightId: "night-1",
+    parentSlot: 1,
+    attempt: 1,
+    callSid: "CA1",
+    answeredBy: "machine_start",
+  });
+  await runtime.recordTerminal({
+    nightId: "night-1",
+    parentSlot: 1,
+    attempt: 1,
+    callSid: "CA1",
+    callStatus: "completed",
+  });
+  const retry = await runtime.claimRetry({
+    nightId: "night-1",
+    parentSlot: 1,
+    callSid: "CA1",
+    answeredBy: "machine_start",
+  });
+  assertEquals(retry.retry, true);
+  assertEquals(runtime.retryOpen, true);
+  const parent2 = runtime.begin("night-1", 2, 1, "+14155550101");
+  assertEquals(parent2.claimed, false);
+  assertEquals(parent2.reason, "parent1_retry_active");
+  assertEquals(runtime.attempts.filter((row) => row.parentSlot === 2).length, 0);
+  assertEquals(runtime.parent2Started, false);
 });
 
 Deno.test("acknowledgement and destination read errors fail closed before placing a retry", async () => {

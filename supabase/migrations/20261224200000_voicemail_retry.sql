@@ -85,6 +85,31 @@ as $$
   );
 $$;
 
+-- Parent 2 must not start while Parent 1 still has an open retry or an
+-- unfinished attempt. A confirmed terminal status, or a timeout that already
+-- stamped terminal_at, means that Parent 1 attempt is no longer active.
+create or replace function public.voice_parent1_blocks_parent2(p_night_id uuid)
+returns boolean
+language sql
+stable
+as $$
+  select exists (
+    select 1
+      from public.escalations e
+     where e.night_id = p_night_id
+       and e.parent1_retry_open = true
+  ) or exists (
+    select 1
+      from public.voice_call_attempts a
+     where a.night_id = p_night_id
+       and a.parent_slot = 1
+       and (
+         (a.dispatch_status = 'dispatching' and a.call_sid is null)
+         or (a.call_sid is not null and a.terminal_at is null)
+       )
+  );
+$$;
+
 -- Parent 1 is closed once its outcome is recorded with retry_open false,
 -- or once Parent 2 has started. A closed sequence must not reopen.
 create or replace function public.voice_parent_sequence_closed(
@@ -162,6 +187,21 @@ begin
 
   if public.voice_parent_sequence_closed(p_night_id, p_parent_slot) then
     return jsonb_build_object('ok', true, 'claimed', false, 'reason', 'sequence_closed', 'attempt', p_attempt);
+  end if;
+
+  -- Parent 2 claim is mutually exclusive with an active Parent 1 call or retry.
+  -- The nights and escalations rows are already locked FOR UPDATE above.
+  if p_parent_slot = 2 then
+    if exists (
+      select 1 from public.escalations
+       where night_id = p_night_id
+         and parent2_call_at is not null
+    ) then
+      return jsonb_build_object('ok', true, 'claimed', false, 'reason', 'parent2_started', 'attempt', p_attempt);
+    end if;
+    if public.voice_parent1_blocks_parent2(p_night_id) then
+      return jsonb_build_object('ok', true, 'claimed', false, 'reason', 'parent1_retry_active', 'attempt', p_attempt);
+    end if;
   end if;
 
   select * into v_attempt
@@ -1151,6 +1191,7 @@ $$;
 revoke all on function public.voice_call_is_voicemail(text) from public, anon, authenticated;
 revoke all on function public.voice_call_terminal_confirmed(text) from public, anon, authenticated;
 revoke all on function public.voice_parent_sequence_closed(uuid, smallint) from public, anon, authenticated;
+revoke all on function public.voice_parent1_blocks_parent2(uuid) from public, anon, authenticated;
 revoke all on function public.voice_night_acknowledged(uuid) from public, anon, authenticated;
 revoke all on function public.voice_lock_ack_stores(uuid) from public, anon, authenticated;
 revoke all on function public.begin_voice_attempt(uuid, smallint, smallint, text) from public, anon, authenticated;

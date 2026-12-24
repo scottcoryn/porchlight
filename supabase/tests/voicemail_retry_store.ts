@@ -45,6 +45,22 @@ export class MemoryVoiceRuntime implements VoiceCallRuntime {
     if (this.sequenceClosedFlag || (parentSlot === 1 && this.parent2Started)) {
       return { claimed: false, dispatchToken: null, reason: "sequence_closed" };
     }
+    if (parentSlot === 2) {
+      if (this.parent2Started) {
+        return { claimed: false, dispatchToken: null, reason: "parent2_started" };
+      }
+      const parent1Active = this.retryOpen || this.attempts.some((row) =>
+        row.nightId === nightId &&
+        row.parentSlot === 1 &&
+        (
+          (row.dispatchStatus === "dispatching" && row.callSid == null) ||
+          (row.callSid != null && row.terminalAt == null)
+        )
+      );
+      if (parent1Active) {
+        return { claimed: false, dispatchToken: null, reason: "parent1_retry_active" };
+      }
+    }
     const existing = this.row(nightId, parentSlot, attempt);
     if (existing) {
       if (!existing.calledTo && calledTo) existing.calledTo = calledTo;
@@ -67,6 +83,7 @@ export class MemoryVoiceRuntime implements VoiceCallRuntime {
     });
     this.escalationAttempts = Math.max(this.escalationAttempts, attempt);
     if (attempt > 1) this.retryOpen = true;
+    if (parentSlot === 2) this.parent2Started = true;
     return { claimed: true, dispatchToken };
   }
 

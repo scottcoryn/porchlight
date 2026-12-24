@@ -726,6 +726,106 @@ select pg_temp.assert_true(
   'Parent 1 cannot begin another attempt after Parent 2 starts'
 );
 
+-- 20. Order A: Parent 2 claim first blocks a later Parent 1 retry.
+insert into public.nights (id, teen_id, family_id, night_date, effective_curfew_at, status)
+values (
+  '38383838-3838-3838-3838-383838383838',
+  'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+  'cccccccc-cccc-cccc-cccc-cccccccccccc',
+  '2026-11-15',
+  '2026-11-16T06:00:00Z',
+  'escalating'
+);
+insert into public.escalations (night_id, parent1_call_at, parent1_retry_open)
+values ('38383838-3838-3838-3838-383838383838', now(), false);
+select public.begin_voice_attempt('38383838-3838-3838-3838-383838383838'::uuid, 1::smallint, 1::smallint, '+14155550100');
+select public.bind_voice_call_sid('38383838-3838-3838-3838-383838383838'::uuid, 1::smallint, 1::smallint, 'CA-order-a');
+select public.record_voice_answer('38383838-3838-3838-3838-383838383838'::uuid, 1::smallint, 1::smallint, 'CA-order-a', 'machine_start');
+select public.record_voice_terminal('38383838-3838-3838-3838-383838383838'::uuid, 1::smallint, 1::smallint, 'CA-order-a', 'completed');
+select pg_temp.assert_true(
+  (public.begin_voice_attempt('38383838-3838-3838-3838-383838383838'::uuid, 2::smallint, 1::smallint, '+14155550101') ->> 'claimed') = 'true',
+  'Parent 2 can claim after Parent 1 finished with no retry open'
+);
+select pg_temp.assert_true(
+  (select parent2_call_attempts from public.escalations where night_id = '38383838-3838-3838-3838-383838383838') = 1,
+  'Parent 2 claim records the Parent 2 attempt before parent2_call_at is stamped'
+);
+select pg_temp.assert_true(
+  (public.claim_voicemail_retry('38383838-3838-3838-3838-383838383838'::uuid, 1::smallint, 'CA-order-a', 'machine_start') ->> 'reason') = 'sequence_closed',
+  'Parent 1 retry claim fails closed after Parent 2 starts'
+);
+select pg_temp.assert_true(
+  (select count(*) from public.voice_call_attempts where night_id = '38383838-3838-3838-3838-383838383838' and parent_slot = 1) = 1,
+  'Parent 2 first leaves no Parent 1 retry attempt'
+);
+
+-- 21. Order B: Parent 1 retry claim first blocks Parent 2.
+insert into public.nights (id, teen_id, family_id, night_date, effective_curfew_at, status)
+values (
+  '39393939-3939-3939-3939-393939393939',
+  'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+  'cccccccc-cccc-cccc-cccc-cccccccccccc',
+  '2026-11-14',
+  '2026-11-15T06:00:00Z',
+  'escalating'
+);
+insert into public.escalations (night_id, parent1_call_at, parent1_retry_open)
+values ('39393939-3939-3939-3939-393939393939', now(), false);
+select public.begin_voice_attempt('39393939-3939-3939-3939-393939393939'::uuid, 1::smallint, 1::smallint, '+14155550100');
+select public.bind_voice_call_sid('39393939-3939-3939-3939-393939393939'::uuid, 1::smallint, 1::smallint, 'CA-order-b');
+select public.record_voice_answer('39393939-3939-3939-3939-393939393939'::uuid, 1::smallint, 1::smallint, 'CA-order-b', 'machine_start');
+select public.record_voice_terminal('39393939-3939-3939-3939-393939393939'::uuid, 1::smallint, 1::smallint, 'CA-order-b', 'completed');
+select pg_temp.assert_true(
+  (public.claim_voicemail_retry('39393939-3939-3939-3939-393939393939'::uuid, 1::smallint, 'CA-order-b', 'machine_start') ->> 'retry') = 'true',
+  'Parent 1 retry can claim while Parent 2 has not started'
+);
+select pg_temp.assert_true(
+  (select parent1_retry_open from public.escalations where night_id = '39393939-3939-3939-3939-393939393939'),
+  'Parent 1 retry claim opens the retry lock'
+);
+select pg_temp.assert_true(
+  (public.begin_voice_attempt('39393939-3939-3939-3939-393939393939'::uuid, 2::smallint, 1::smallint, '+14155550101') ->> 'reason') = 'parent1_retry_active',
+  'Parent 2 claim fails closed while a Parent 1 retry is open'
+);
+select pg_temp.assert_true(
+  (select parent2_call_attempts from public.escalations where night_id = '39393939-3939-3939-3939-393939393939') = 0,
+  'blocked Parent 2 claim does not start Parent 2'
+);
+select pg_temp.assert_true(
+  (select parent2_call_at from public.escalations where night_id = '39393939-3939-3939-3939-393939393939') is null,
+  'blocked Parent 2 claim does not stamp parent2_call_at'
+);
+select pg_temp.assert_true(
+  (select count(*) from public.voice_call_attempts where night_id = '39393939-3939-3939-3939-393939393939' and parent_slot = 2) = 0,
+  'blocked Parent 2 claim inserts no Parent 2 attempt'
+);
+
+-- 22. An unfinished Parent 1 call also blocks Parent 2.
+insert into public.nights (id, teen_id, family_id, night_date, effective_curfew_at, status)
+values (
+  '40404040-4040-4040-4040-404040404040',
+  'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+  'cccccccc-cccc-cccc-cccc-cccccccccccc',
+  '2026-11-13',
+  '2026-11-14T06:00:00Z',
+  'escalating'
+);
+insert into public.escalations (night_id, parent1_call_at) values ('40404040-4040-4040-4040-404040404040', now());
+select public.begin_voice_attempt('40404040-4040-4040-4040-404040404040'::uuid, 1::smallint, 1::smallint, '+14155550100');
+select public.bind_voice_call_sid('40404040-4040-4040-4040-404040404040'::uuid, 1::smallint, 1::smallint, 'CA-active-p1');
+select pg_temp.assert_true(
+  (public.begin_voice_attempt('40404040-4040-4040-4040-404040404040'::uuid, 2::smallint, 1::smallint, '+14155550101') ->> 'reason') = 'parent1_retry_active',
+  'Parent 2 cannot claim while Parent 1 has an unfinished call'
+);
+
+select pg_temp.assert_true(
+  not has_function_privilege('anon', 'public.voice_parent1_blocks_parent2(uuid)', 'execute'),
+  'anon cannot execute voice_parent1_blocks_parent2'
+);
+select pg_temp.assert_true(
+  not has_function_privilege('authenticated', 'public.voice_parent1_blocks_parent2(uuid)', 'execute'),
+  'authenticated cannot execute voice_parent1_blocks_parent2'
+);
 select pg_temp.assert_true(
   not has_function_privilege('anon', 'public.voice_call_terminal_confirmed(text)', 'execute'),
   'anon cannot execute voice_call_terminal_confirmed'
