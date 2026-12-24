@@ -26,6 +26,50 @@ final class CurfewEngineTests: XCTestCase {
         address.zip = "94102"
         XCTAssertNil(address.validationMessage)
         XCTAssertEqual(address.composed, "1 Dr Carlton B Goodlett Pl, San Francisco, CA 94102")
+        address.zip = "9410"
+        XCTAssertEqual(address.validationMessage, "Enter a 5-digit ZIP code.")
+        address.zip = "00000"
+        XCTAssertEqual(address.validationMessage, "Enter a valid 5-digit US ZIP code.")
+        address.zip = "94102-1234"
+        XCTAssertNil(address.validationMessage)
+    }
+
+    func testZipAutofillUsesExactFiveDigitUSCodes() {
+        XCTAssertEqual(AddressGeocoder.fiveDigitZip(from: "94102"), "94102")
+        XCTAssertEqual(AddressGeocoder.fiveDigitZip(from: "94102-6789"), "94102")
+        XCTAssertEqual(AddressGeocoder.fiveDigitZip(from: " ZIP 46601 "), "46601")
+        XCTAssertNil(AddressGeocoder.fiveDigitZip(from: "9410"))
+        XCTAssertTrue(AddressGeocoder.isValidUSZip("00501"))
+        XCTAssertTrue(AddressGeocoder.isValidUSZip("46601"))
+        XCTAssertTrue(AddressGeocoder.isValidUSZip("99950"))
+        XCTAssertFalse(AddressGeocoder.isValidUSZip("00000"))
+        XCTAssertFalse(AddressGeocoder.isValidUSZip("00500"))
+        XCTAssertFalse(AddressGeocoder.isValidUSZip("99951"))
+        XCTAssertEqual(AddressGeocoder.leadingFivePostalDigits("46601-1234"), "46601")
+    }
+
+    func testReverseGeocodePartsBuildEditableStreetAddress() {
+        let address = AddressGeocoder.structuredAddress(
+            streetNumber: "3466",
+            street: "Fox Chase",
+            city: "South Bend",
+            state: "IN",
+            zip: "46614-1234"
+        )
+        XCTAssertEqual(address?.street, "3466 Fox Chase")
+        XCTAssertEqual(address?.city, "South Bend")
+        XCTAssertEqual(address?.state, "IN")
+        XCTAssertEqual(address?.zip, "46614")
+        XCTAssertNil(address?.validationMessage)
+        XCTAssertNil(
+            AddressGeocoder.structuredAddress(
+                streetNumber: nil,
+                street: "Fox Chase",
+                city: "South Bend",
+                state: "IN",
+                zip: "46614"
+            )
+        )
     }
 
     func testPhoneNumberFormatterNormalizesUSAndE164AndRejectsInvalidInput() {
@@ -173,6 +217,11 @@ final class CurfewEngineTests: XCTestCase {
         XCTAssertNil(PhoneValidator.validationMessage(""))
         XCTAssertNil(PhoneValidator.normalizedOptionalE164(""))
         XCTAssertEqual(PhoneValidator.normalizedOptionalE164("4155550100"), "+14155550100")
+        XCTAssertEqual(PhoneValidator.normalizedOptionalE164("574-555-1234"), "+15745551234")
+        XCTAssertEqual(PhoneValidator.normalizedOptionalE164("(574) 555-1234"), "+15745551234")
+        XCTAssertEqual(PhoneValidator.normalizedOptionalE164("15745551234"), "+15745551234")
+        XCTAssertEqual(PhoneValidator.normalizedOptionalE164("+15745551234"), "+15745551234")
+        XCTAssertNil(PhoneValidator.validationMessage("574-555-1234"))
         XCTAssertNotNil(PhoneValidator.validationMessage("123"))
     }
 

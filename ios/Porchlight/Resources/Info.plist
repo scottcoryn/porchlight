@@ -44,7 +44,7 @@
 		<string>fetch</string>
 	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Porchlight uses your location to know when you arrive home for tonight’s curfew.</string>
+	<string>Porchlight uses your location to set the home address and to know when a teen arrives home for tonight’s curfew.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>Porchlight needs background location so a quiet arrival can be logged even when the app is closed. Parents are not shown a live map.</string>
 	<key>NSLocationAlwaysUsageDescription</key>

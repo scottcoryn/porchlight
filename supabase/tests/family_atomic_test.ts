@@ -88,14 +88,14 @@ Deno.test("create-family rolls back a profile failure and preserves a blank phon
   assertEquals(store.caregivers[0].phone_e164, "+15550001111");
 });
 
-Deno.test("create-family duplicate retry returns 409 only after a committed family", async () => {
+Deno.test("create-family duplicate retry succeeds after a committed family", async () => {
   const store = new FamilyMemoryStore();
   store.seedProfile("user-1");
   const first = await handleCreateFamily(store, "user-1", createBody("+15557654321"));
   const second = await handleCreateFamily(store, "user-1", createBody("+15557654321"));
   assertEquals(first.status, 200);
-  assertEquals(second.status, 409);
-  assertEquals(second.body.error, "Already in a family");
+  assertEquals(second.status, 200);
+  assertEquals(second.body.already_created, true);
   assertEquals(store.families.length, 1);
   assertEquals(store.profiles[0].phone_e164, "+15557654321");
 });
@@ -108,9 +108,58 @@ Deno.test("concurrent create-family calls leave one family", async () => {
     handleCreateFamily(store, "user-1", createBody(null)),
   ]);
   const statuses = [a.status, b.status].sort();
-  assertEquals(statuses, [200, 409]);
+  assertEquals(statuses, [200, 200]);
+  assertEquals([a.body.already_created, b.body.already_created].filter(Boolean).length, 1);
   assertEquals(store.families.length, 1);
   assertEquals(store.members.length, 1);
+});
+
+Deno.test("create-family normalizes a formatted US wake-up phone", async () => {
+  const store = new FamilyMemoryStore();
+  store.seedProfile("user-1");
+  const created = await handleCreateFamily(store, "user-1", createBody("574-555-1234"));
+  assertEquals(created.status, 200);
+  assertEquals(store.profiles[0].phone_e164, "+15745551234");
+  assertEquals(store.caregivers[0].phone_e164, "+15745551234");
+});
+
+Deno.test("create-family rejects an invalid phone, missing address, and out-of-range coordinates", async () => {
+  const store = new FamilyMemoryStore();
+  store.seedProfile("user-1");
+
+  const badPhone = await handleCreateFamily(store, "user-1", createBody("123"));
+  assertEquals(badPhone.status, 400);
+  assertEquals(badPhone.body.error, "Enter a 10-digit US phone number, or leave wake-up phone blank.");
+
+  const missingAddress = await handleCreateFamily(store, "user-1", {
+    ...createBody(null),
+    home_address: "  ",
+  });
+  assertEquals(missingAddress.status, 400);
+  assertEquals(missingAddress.body.error, "Enter a street address, city, state, and ZIP.");
+
+  const badCoords = await handleCreateFamily(store, "user-1", {
+    ...createBody(null),
+    home_lat: 120,
+    home_lng: -122.42,
+  });
+  assertEquals(badCoords.status, 400);
+  assertEquals(
+    badCoords.body.error,
+    "Porchlight could not locate that home address. Check the street, ZIP, city, and state, then try again.",
+  );
+  assertEquals(store.families.length, 0);
+});
+
+Deno.test("create-family maps a missing profile to a sign-in recovery message", async () => {
+  const store = new FamilyMemoryStore();
+  const created = await handleCreateFamily(store, "user-1", createBody(null));
+  assertEquals(created.status, 400);
+  assertEquals(
+    created.body.error,
+    "Your account profile is missing. Sign out, sign back in, and try again.",
+  );
+  assertEquals(store.families.length, 0);
 });
 
 Deno.test("join-family rolls back a teen write and retry creates the teen row", async () => {

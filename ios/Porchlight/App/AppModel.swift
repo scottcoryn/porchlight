@@ -457,6 +457,7 @@ final class AppModel: ObservableObject {
                 await refreshFamily()
                 if family != nil {
                     errorMessage = nil
+                    familyBootstrap = .loaded
                     return
                 }
             }

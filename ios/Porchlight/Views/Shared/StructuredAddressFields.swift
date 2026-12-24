@@ -5,33 +5,69 @@ struct StructuredAddressFields: View {
     @State private var lookupTask: Task<Void, Never>?
     @State private var lookupID = 0
     @State private var lookingUpZip = false
+    @State private var locating = false
+    @State private var locationError: String?
     @State private var lastAutofilledCity = ""
     @State private var lastAutofilledState = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            TextField("Street address", text: $address.street)
-                .textInputAutocapitalization(.words)
-                .twilightGlassField()
-            TextField("ZIP", text: $address.zip)
-                .keyboardType(.numbersAndPunctuation)
-                .twilightGlassField()
-                .overlay(alignment: .trailing) {
-                    if lookingUpZip {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .tint(Theme.accentAmber)
-                            .padding(.trailing, 12)
-                            .accessibilityLabel("Looking up ZIP code")
-                    }
-                }
-            HStack(spacing: 12) {
-                TextField("City", text: $address.city)
+            labeledField("Street address") {
+                TextField("Street address", text: $address.street)
                     .textInputAutocapitalization(.words)
+                    .textContentType(.streetAddressLine1)
                     .twilightGlassField()
-                TextField("State", text: $address.state)
-                    .textInputAutocapitalization(.characters)
+            }
+            labeledField("ZIP") {
+                TextField("5-digit ZIP", text: $address.zip)
+                    .keyboardType(.numbersAndPunctuation)
+                    .textContentType(.postalCode)
                     .twilightGlassField()
+                    .overlay(alignment: .trailing) {
+                        if lookingUpZip {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .tint(Theme.accentAmber)
+                                .padding(.trailing, 12)
+                                .accessibilityLabel("Looking up ZIP code")
+                        }
+                    }
+            }
+            HStack(alignment: .top, spacing: 12) {
+                labeledField("City") {
+                    TextField("City", text: $address.city)
+                        .textInputAutocapitalization(.words)
+                        .textContentType(.addressCity)
+                        .twilightGlassField()
+                }
+                labeledField("State") {
+                    TextField("State", text: $address.state)
+                        .textInputAutocapitalization(.characters)
+                        .textContentType(.addressState)
+                        .twilightGlassField()
+                }
+            }
+            Button {
+                Task { await fillFromCurrentLocation() }
+            } label: {
+                HStack(spacing: 8) {
+                    if locating {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(Theme.accentAmber)
+                    }
+                    Text(locating ? "Finding your address…" : "Use current location")
+                        .font(Theme.bodyFont)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(PorchButtonStyle(filled: false))
+            .disabled(locating)
+            if let locationError {
+                Text(locationError)
+                    .font(Theme.captionFont)
+                    .foregroundStyle(Theme.statusAlert)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .onAppear {
@@ -43,6 +79,27 @@ struct StructuredAddressFields: View {
         .onDisappear {
             lookupTask?.cancel()
             lookingUpZip = false
+        }
+    }
+
+    private func labeledField<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(Theme.captionFont)
+                .foregroundStyle(Theme.textSecondary)
+            content()
+        }
+    }
+
+    private func fillFromCurrentLocation() async {
+        locationError = nil
+        locating = true
+        defer { locating = false }
+        do {
+            let location = try await CurrentLocationReader.shared.currentLocation()
+            address = try await AddressGeocoder.reverseGeocode(location)
+        } catch {
+            locationError = error.localizedDescription
         }
     }
 

@@ -28,9 +28,11 @@ struct StructuredAddress: Equatable {
         if !AddressGeocoder.looksLikeStreetAddress(trimmedStreet) {
             return AddressGeocoder.failureMessage
         }
-        let zipDigits = trimmedZip.filter(\.isNumber)
-        if zipDigits.count < 5 {
+        guard let zip = AddressGeocoder.fiveDigitZip(from: trimmedZip) else {
             return "Enter a 5-digit ZIP code."
+        }
+        if !AddressGeocoder.isValidUSZip(zip) {
+            return "Enter a valid 5-digit US ZIP code."
         }
         return nil
     }
@@ -193,6 +195,47 @@ enum AddressGeocoder {
         return !number.isEmpty || !city.isEmpty || !zip.isEmpty
     }
 
+    /// Builds editable Street / City / State / ZIP fields from reverse-geocode parts.
+    static func structuredAddress(
+        streetNumber: String?,
+        street: String?,
+        city: String?,
+        state: String?,
+        zip: String?
+    ) -> StructuredAddress? {
+        let line = [trimmed(streetNumber), trimmed(street)].filter { !$0.isEmpty }.joined(separator: " ")
+        let cityName = trimmed(city)
+        let stateName = trimmed(state)
+        let postal = leadingFivePostalDigits(zip) ?? trimmed(zip)
+        guard !line.isEmpty, looksLikeStreetAddress(line), !cityName.isEmpty, !stateName.isEmpty, isValidUSZip(postal) else {
+            return nil
+        }
+        return StructuredAddress(street: line, city: cityName, state: stateName, zip: postal)
+    }
+
+    static func structuredAddress(from placemark: CLPlacemark) -> StructuredAddress? {
+        structuredAddress(
+            streetNumber: placemark.subThoroughfare,
+            street: placemark.thoroughfare,
+            city: placemark.locality,
+            state: placemark.administrativeArea,
+            zip: placemark.postalCode
+        )
+    }
+
+    static func reverseGeocode(_ location: CLLocation) async throws -> StructuredAddress {
+        let placemarks: [CLPlacemark]
+        do {
+            placemarks = try await CLGeocoder().reverseGeocodeLocation(location)
+        } catch {
+            throw APIError.message("Couldn't read the street address for your current location. Enter the address instead.")
+        }
+        guard let address = placemarks.compactMap(structuredAddress(from:)).first else {
+            throw APIError.message("Couldn't read a street address for your current location. Enter the address instead.")
+        }
+        return address
+    }
+
     static func formattedAddress(from placemark: CLPlacemark, fallback: String) -> String {
         let street = [trimmed(placemark.subThoroughfare), trimmed(placemark.thoroughfare)]
             .filter { !$0.isEmpty }
@@ -241,5 +284,72 @@ enum AuthFormValidator {
         let domain = email[email.index(after: at)...]
         guard let dot = domain.firstIndex(of: ".") else { return false }
         return dot != domain.startIndex && domain.index(after: dot) != domain.endIndex
+    }
+}
+
+@MainActor
+final class CurrentLocationReader: NSObject, CLLocationManagerDelegate {
+    static let shared = CurrentLocationReader()
+
+    private let manager = CLLocationManager()
+    private var continuation: CheckedContinuation<CLLocation, Error>?
+
+    override init() {
+        super.init()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
+    }
+
+    func currentLocation() async throws -> CLLocation {
+        if continuation != nil {
+            throw APIError.message("Porchlight is already looking up your location.")
+        }
+        switch manager.authorizationStatus {
+        case .denied, .restricted:
+            throw APIError.message("Location is off for Porchlight. Enter the street address, or turn on Location in Settings.")
+        case .notDetermined:
+            manager.requestWhenInUseAuthorization()
+        case .authorizedWhenInUse, .authorizedAlways:
+            break
+        @unknown default:
+            break
+        }
+        return try await withCheckedThrowingContinuation { continuation in
+            self.continuation = continuation
+            if Self.isAuthorized(self.manager.authorizationStatus) {
+                self.manager.requestLocation()
+            }
+        }
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        guard continuation != nil else { return }
+        switch manager.authorizationStatus {
+        case .denied, .restricted:
+            finish(.failure(APIError.message("Location is off for Porchlight. Enter the street address, or turn on Location in Settings.")))
+        case .authorizedWhenInUse, .authorizedAlways:
+            manager.requestLocation()
+        default:
+            break
+        }
+    }
+
+    private static func isAuthorized(_ status: CLAuthorizationStatus) -> Bool {
+        status == .authorizedWhenInUse || status == .authorizedAlways
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let location = locations.last else { return }
+        finish(.success(location))
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        finish(.failure(APIError.message("Couldn't read your current location. Enter the street address instead.")))
+    }
+
+    private func finish(_ result: Result<CLLocation, Error>) {
+        guard let continuation else { return }
+        self.continuation = nil
+        continuation.resume(with: result)
     }
 }
