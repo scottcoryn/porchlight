@@ -27,6 +27,8 @@ Deno.serve(async (req) => {
       night_id: nightId,
       acknowledged_at: now,
       acknowledged_by: user.id,
+      parent1_retry_open: false,
+      parent2_retry_open: false,
     });
     await admin.from("nights").update({ status: "acknowledged" }).eq("id", nightId);
     return jsonResponse({ ok: true });

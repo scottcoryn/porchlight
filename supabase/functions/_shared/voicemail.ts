@@ -1,17 +1,27 @@
 export const MAX_VOICE_ATTEMPTS = 3;
 
-const MACHINE_ANSWERS = new Set([
+const VOICEMAIL_ANSWERS = new Set([
   "machine_start",
   "machine_end_beep",
   "machine_end_silence",
   "machine_end_other",
-  "fax",
+]);
+
+const TERMINAL_STATUSES = new Set([
+  "completed",
+  "busy",
+  "failed",
+  "no-answer",
+  "canceled",
 ]);
 
 export function isVoicemailAnswer(answeredBy: string | null | undefined): boolean {
   const value = (answeredBy ?? "").trim().toLowerCase();
-  if (!value) return false;
-  return MACHINE_ANSWERS.has(value) || value.startsWith("machine");
+  return VOICEMAIL_ANSWERS.has(value);
+}
+
+export function isTerminalCallStatus(status: string | null | undefined): boolean {
+  return TERMINAL_STATUSES.has((status ?? "").trim().toLowerCase());
 }
 
 export function twimlHangup(): string {
@@ -42,9 +52,13 @@ export function decideVoicemailRetry(input: {
   answeredBy: string | null | undefined;
   attempt: number;
   alreadyClaimed: boolean;
+  terminal: boolean;
 }): RetryClaim {
   if (input.nightId === "test") {
     return { retry: false, reason: "test_call", attempt: input.attempt };
+  }
+  if (!input.terminal) {
+    return { retry: false, reason: "call_still_active", attempt: input.attempt };
   }
   if (input.acknowledged) {
     return { retry: false, reason: "acknowledged", attempt: input.attempt };
@@ -68,4 +82,10 @@ export function trustedRetryDestination(input: {
   const phone = (input.databasePhone ?? "").trim();
   if (!phone) return null;
   return phone;
+}
+
+export function parseAttempt(raw: string | null): number {
+  const value = Number(raw ?? "1");
+  if (!Number.isInteger(value) || value < 1) return 1;
+  return Math.min(value, MAX_VOICE_ATTEMPTS);
 }

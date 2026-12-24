@@ -3,6 +3,7 @@ export async function placeVoiceCall(input: {
   nightId: string;
   parentSlot: 1 | 2;
   attempt?: number;
+  machineDetection?: boolean;
 }): Promise<string | null> {
   const sid = Deno.env.get("TWILIO_ACCOUNT_SID");
   const token = Deno.env.get("TWILIO_AUTH_TOKEN");
@@ -26,8 +27,10 @@ export async function placeVoiceCall(input: {
     StatusCallback: statusUrl,
     StatusCallbackEvent: "completed",
     Timeout: "25",
-    MachineDetection: "Enable",
   });
+  if (input.machineDetection) {
+    body.set("MachineDetection", "Enable");
+  }
 
   const response = await fetch(
     `https://api.twilio.com/2010-04-01/Accounts/${sid}/Calls.json`,

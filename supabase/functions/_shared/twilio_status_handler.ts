@@ -1,7 +1,7 @@
 import { handleCors, jsonResponse } from "./cors.ts";
-import { serviceClient } from "./supabase.ts";
 import { authenticateTwilioRequest } from "./twilio_signature.ts";
-import { isVoicemailAnswer } from "./voicemail.ts";
+import { isTerminalCallStatus, isVoicemailAnswer, parseAttempt, trustedRetryDestination } from "./voicemail.ts";
+import { supabaseVoiceRuntime, type VoiceCallRuntime } from "./voice_call_runtime.ts";
 
 function mapOutcome(status: string, answeredAck: boolean) {
   if (answeredAck) return "answered_acked";
@@ -11,54 +11,119 @@ function mapOutcome(status: string, answeredAck: boolean) {
   return "failed";
 }
 
-export async function handleTwilioStatus(req: Request): Promise<Response> {
+export async function handleTwilioStatus(
+  req: Request,
+  config?: { authToken?: string; webhookBase?: string; runtime?: VoiceCallRuntime },
+): Promise<Response> {
   const cors = handleCors(req);
   if (cors) return cors;
 
-  const form = req.method === "POST" ? await req.formData() : new FormData();
+  let form = new FormData();
+  if (req.method === "POST") {
+    try {
+      form = await req.formData();
+    } catch {
+      return jsonResponse({ error: "Unauthorized" }, 401);
+    }
+  }
   const authed = await authenticateTwilioRequest({
     req,
     functionName: "twilio-status",
     form,
+    authToken: config?.authToken,
+    webhookBase: config?.webhookBase,
   });
   if (!authed) return jsonResponse({ error: "Unauthorized" }, 401);
 
   const url = new URL(req.url);
   const nightId = url.searchParams.get("night_id") ?? "";
   const parentSlot = url.searchParams.get("parent_slot") === "2" ? 2 : 1;
+  const attempt = parseAttempt(url.searchParams.get("attempt"));
   if (!nightId || nightId === "test") return jsonResponse({ ok: true });
 
   const callStatus = String(form.get("CallStatus") ?? "failed");
   const callSid = String(form.get("CallSid") ?? "");
   const answeredBy = String(form.get("AnsweredBy") ?? "");
-  const admin = serviceClient();
-  const { data: escalation } = await admin.from("escalations").select("*").eq("night_id", nightId).maybeSingle();
-  const { data: night } = await admin.from("nights").select("status").eq("id", nightId).maybeSingle();
-  const acked = Boolean(escalation?.acknowledged_at) || night?.status === "acknowledged";
-
-  const { data: attempt } = callSid
-    ? await admin.from("voice_call_attempts").select("*").eq("call_sid", callSid).maybeSingle()
-    : { data: null };
-  const classified = attempt?.answered_by || answeredBy;
-  const retryOpen = parentSlot === 1 ? Boolean(escalation?.parent1_retry_open) : Boolean(escalation?.parent2_retry_open);
-  const voicemail = isVoicemailAnswer(classified);
-  const attemptNumber = Number(attempt?.attempt ?? 0);
-
-  if (
-    !acked &&
-    callStatus === "completed" &&
-    (retryOpen || (attempt && !attempt.answered_by) || (voicemail && attemptNumber > 0 && attemptNumber < 3))
-  ) {
-    return jsonResponse({ ok: true, deferred: true });
+  if (!callSid || !isTerminalCallStatus(callStatus)) {
+    return jsonResponse({ ok: true, ignored: true });
   }
 
-  const outcome = voicemail && !acked ? "no_answer" : mapOutcome(callStatus, acked);
-  const current = parentSlot === 1 ? escalation?.parent1_call_outcome : escalation?.parent2_call_outcome;
-  if (current && current === outcome) return jsonResponse({ ok: true, outcome, duplicate: true });
+  const runtime = config?.runtime ?? supabaseVoiceRuntime();
+  const terminal = await runtime.recordTerminal({
+    nightId,
+    parentSlot,
+    attempt,
+    callSid,
+    callStatus,
+  });
+  if (!terminal.ok) {
+    return jsonResponse({ error: "Unable to record terminal call status" }, 503);
+  }
 
-  const patch = parentSlot === 1
-    ? { parent1_call_outcome: outcome, parent1_retry_open: false }
-    : { parent2_call_outcome: outcome, parent2_retry_open: false };
-  await admin.from("escalations").upsert({ night_id: nightId, ...patch });
+  if (terminal.acknowledged || await runtime.isAcknowledged(nightId)) {
+    await runtime.writeOutcome({ nightId, parentSlot, outcome: "answered_acked" });
+    return jsonResponse({ ok: true, outcome: "answered_acked" });
+  }
+
+  const classified = terminal.answeredBy || answeredBy;
+  if (callStatus === "completed" && !classified) {
+    return jsonResponse({ error: "Waiting for answering-machine classification" }, 503);
+  }
+
+  if (isVoicemailAnswer(classified) || terminal.voicemail) {
+    const claim = await runtime.claimRetry({
+      nightId,
+      parentSlot,
+      callSid,
+      answeredBy: classified || "machine_start",
+    });
+    if (!claim.retry) {
+      if (claim.reason === "claim_failed") {
+        return jsonResponse({ error: "Unable to claim voicemail retry" }, 503);
+      }
+      return jsonResponse({ ok: true, retry: false, reason: claim.reason });
+    }
+
+    if (await runtime.isAcknowledged(nightId)) {
+      await runtime.failDispatch(nightId, parentSlot, claim.attempt ?? attempt + 1);
+      return jsonResponse({ ok: true, retry: false, reason: "acknowledged" });
+    }
+
+    const destination = trustedRetryDestination({
+      webhookTo: String(form.get("To") ?? ""),
+      databasePhone: await runtime.resolvePhone(nightId, parentSlot),
+    });
+    const nextAttempt = claim.attempt ?? attempt + 1;
+    if (!destination) {
+      await runtime.failDispatch(nightId, parentSlot, nextAttempt);
+      return jsonResponse({ ok: true, retry: false, reason: "missing_destination" });
+    }
+
+    let sid: string | null = null;
+    try {
+      sid = await runtime.placeRetry({
+        to: destination,
+        nightId,
+        parentSlot,
+        attempt: nextAttempt,
+      });
+    } catch {
+      sid = null;
+    }
+    if (!sid) {
+      await runtime.failDispatch(nightId, parentSlot, nextAttempt);
+      return jsonResponse({ ok: true, retry: false, reason: "dispatch_failed" });
+    }
+    await runtime.bindSid({
+      nightId,
+      parentSlot,
+      attempt: nextAttempt,
+      callSid: sid,
+    });
+    return jsonResponse({ ok: true, retry: true, attempt: nextAttempt });
+  }
+
+  const outcome = mapOutcome(callStatus, false);
+  await runtime.writeOutcome({ nightId, parentSlot, outcome });
   return jsonResponse({ ok: true, outcome });
 }

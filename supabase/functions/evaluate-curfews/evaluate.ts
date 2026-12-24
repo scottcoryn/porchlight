@@ -264,6 +264,7 @@ export async function evaluateAndPersist(
     evaluation.effectiveCurfewAt,
     loaded.nightId,
   );
+  await admin.rpc("recover_stale_voice_dispatches", { p_night_id: nightId });
 
   const routedPushIds = [loaded.route.parent1?.userId, loaded.route.parent2?.userId]
     .filter((id): id is string => Boolean(id));
@@ -379,39 +380,30 @@ export async function evaluateAndPersist(
       const phone = caregiver?.phoneE164 ?? parent?.phone_e164 ?? null;
       let sid: string | null = null;
       if (phone) {
-        await admin.from("voice_call_attempts").upsert({
-          night_id: nightId,
-          parent_slot: slot,
-          attempt: 1,
-        }, { onConflict: "night_id,parent_slot,attempt" });
+        await admin.rpc("begin_voice_attempt", {
+          p_night_id: nightId,
+          p_parent_slot: slot,
+          p_attempt: 1,
+        });
         sid = await placeVoiceCall({
           to: phone,
           nightId,
           parentSlot: slot,
           attempt: 1,
+          machineDetection: true,
         });
         if (sid) {
-          await admin
-            .from("voice_call_attempts")
-            .update({ call_sid: sid })
-            .eq("night_id", nightId)
-            .eq("parent_slot", slot)
-            .eq("attempt", 1);
+          await admin.rpc("bind_voice_call_sid", {
+            p_night_id: nightId,
+            p_parent_slot: slot,
+            p_attempt: 1,
+            p_call_sid: sid,
+          });
         }
       }
       const patch = slot === 1
-        ? {
-          parent1_call_at: now.toISOString(),
-          parent1_call_sid: sid,
-          parent1_call_attempts: 1,
-          parent1_retry_open: false,
-        }
-        : {
-          parent2_call_at: now.toISOString(),
-          parent2_call_sid: sid,
-          parent2_call_attempts: 1,
-          parent2_retry_open: false,
-        };
+        ? { parent1_call_at: now.toISOString() }
+        : { parent2_call_at: now.toISOString() };
       await admin.from("escalations").upsert({ night_id: nightId, ...patch });
     }
 
@@ -419,6 +411,8 @@ export async function evaluateAndPersist(
       await admin.from("escalations").upsert({
         night_id: nightId,
         acknowledged_at: now.toISOString(),
+        parent1_retry_open: false,
+        parent2_retry_open: false,
       });
     }
   }

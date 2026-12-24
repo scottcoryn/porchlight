@@ -1,4 +1,5 @@
-import { decideVoicemailRetry, trustedRetryDestination } from "../functions/_shared/voicemail.ts";
+import type { VoiceCallRuntime, VoiceScript } from "../functions/_shared/voice_call_runtime.ts";
+import { isVoicemailAnswer } from "../functions/_shared/voicemail.ts";
 
 type Attempt = {
   nightId: string;
@@ -6,96 +7,207 @@ type Attempt = {
   attempt: number;
   callSid: string | null;
   answeredBy: string | null;
+  terminalStatus: string | null;
   retryClaimed: boolean;
+  dispatchStatus: "dispatching" | "placed" | "failed" | null;
+  dispatchStartedAt: number | null;
 };
 
-export class VoicemailRetryStore {
+export class MemoryVoiceRuntime implements VoiceCallRuntime {
   acknowledged = false;
   databasePhone = "+14155550100";
+  placeResult: string | null | "throw" = "CA-next";
   attempts: Attempt[] = [];
   placed: { to: string; attempt: number; nightId: string }[] = [];
+  outcomes: string[] = [];
+  escalationSid: string | null = null;
+  escalationAttempts = 0;
+  retryOpen = false;
+  now = Date.now();
 
-  recordInitialCall(nightId: string, parentSlot: 1 | 2, callSid: string) {
-    this.attempts.push({
-      nightId,
-      parentSlot,
-      attempt: 1,
-      callSid,
-      answeredBy: null,
-      retryClaimed: false,
-    });
+  begin(nightId: string, parentSlot: 1 | 2, attempt: number) {
+    if (!this.attempts.some((row) => row.nightId === nightId && row.parentSlot === parentSlot && row.attempt === attempt)) {
+      this.attempts.push({
+        nightId,
+        parentSlot,
+        attempt,
+        callSid: null,
+        answeredBy: null,
+        terminalStatus: null,
+        retryClaimed: false,
+        dispatchStatus: "dispatching",
+        dispatchStartedAt: this.now,
+      });
+    }
+    this.escalationAttempts = Math.max(this.escalationAttempts, attempt);
+    if (attempt > 1) this.retryOpen = true;
   }
 
-  handleVoice(input: {
-    nightId: string;
-    parentSlot: 1 | 2;
-    callSid: string;
-    answeredBy?: string | null;
-    webhookTo?: string | null;
-  }): { twiml: "hangup" | "gather" | "acknowledged"; retried: boolean } {
-    if (this.acknowledged) {
-      return { twiml: "acknowledged", retried: false };
+  bind(nightId: string, parentSlot: 1 | 2, attempt: number, callSid: string) {
+    const row = this.row(nightId, parentSlot, attempt) ?? this.create(nightId, parentSlot, attempt);
+    if (row.callSid && row.callSid !== callSid) {
+      if (this.escalationAttempts <= attempt) this.escalationSid = row.callSid;
+      return;
     }
-    const decision = this.claim(input);
-    if (decision.hangup) {
-      if (decision.retry && decision.attempt) {
-        const destination = trustedRetryDestination({
-          webhookTo: input.webhookTo,
-          databasePhone: this.databasePhone,
-        });
-        if (destination) {
-          this.placed.push({ to: destination, attempt: decision.attempt, nightId: input.nightId });
-          this.attempts.push({
-            nightId: input.nightId,
-            parentSlot: input.parentSlot,
-            attempt: decision.attempt,
-            callSid: `CA-retry-${decision.attempt}`,
-            answeredBy: null,
-            retryClaimed: false,
-          });
-        }
+    row.callSid = callSid;
+    if (row.dispatchStatus !== "failed") row.dispatchStatus = "placed";
+    if (attempt > 1) {
+      const previous = this.row(nightId, parentSlot, attempt - 1);
+      if (previous?.retryClaimed && previous.dispatchStatus === "dispatching") {
+        previous.dispatchStatus = "placed";
       }
-      return { twiml: "hangup", retried: Boolean(decision.retry && decision.attempt) };
     }
-    return { twiml: "gather", retried: false };
+    this.escalationAttempts = Math.max(this.escalationAttempts, attempt);
+    if (this.escalationAttempts <= attempt) this.escalationSid = row.callSid;
   }
 
-  private claim(input: {
+  recordInitialCall(nightId: string, callSid: string) {
+    this.begin(nightId, 1, 1);
+    this.bind(nightId, 1, 1, callSid);
+  }
+
+  async recordAnswer(input: {
+    nightId: string;
+    parentSlot: 1 | 2;
+    attempt: number;
+    callSid: string;
+    answeredBy: string;
+  }) {
+    const row = this.findOrAttach(input);
+    if (!row.answeredBy) row.answeredBy = input.answeredBy || "unknown";
+    if (this.acknowledged) this.retryOpen = false;
+  }
+
+  async acknowledge() {
+    this.acknowledged = true;
+    this.retryOpen = false;
+  }
+
+  async loadScript(): Promise<VoiceScript> {
+    return {
+      teenName: "Maya",
+      distanceLabel: "0.8 miles",
+      lastSeenLabel: "just now",
+      acknowledged: this.acknowledged,
+    };
+  }
+
+  async recordTerminal(input: {
+    nightId: string;
+    parentSlot: 1 | 2;
+    attempt: number;
+    callSid: string;
+    callStatus: string;
+  }) {
+    const row = this.findOrAttach(input);
+    if (!row.terminalStatus) row.terminalStatus = input.callStatus;
+    return {
+      ok: true,
+      attempt: row.attempt,
+      answeredBy: row.answeredBy,
+      voicemail: isVoicemailAnswer(row.answeredBy),
+      acknowledged: this.acknowledged,
+    };
+  }
+
+  async claimRetry(input: {
     nightId: string;
     parentSlot: 1 | 2;
     callSid: string;
-    answeredBy?: string | null;
-  }): { hangup: boolean; retry: boolean; attempt?: number } {
+    answeredBy: string;
+  }) {
     const row = this.attempts.find((attempt) => attempt.callSid === input.callSid);
-    if (!row) return { hangup: false, retry: false };
-    const decision = decideVoicemailRetry({
-      nightId: input.nightId,
-      acknowledged: this.acknowledged,
-      answeredBy: input.answeredBy,
-      attempt: row.attempt,
-      alreadyClaimed: row.retryClaimed,
-    });
-    row.answeredBy = input.answeredBy ?? row.answeredBy;
-    if (decision.reason === "not_voicemail") {
-      return { hangup: false, retry: false };
+    if (!row) return { retry: false, reason: "unknown_call" };
+    if (!row.terminalStatus) return { retry: false, reason: "call_still_active", attempt: row.attempt };
+    if (this.acknowledged) {
+      this.retryOpen = false;
+      return { retry: false, reason: "acknowledged", attempt: row.attempt };
     }
-    if (decision.reason === "test_call") {
-      return { hangup: true, retry: false };
+    if (!isVoicemailAnswer(row.answeredBy ?? input.answeredBy)) {
+      return { retry: false, reason: "not_voicemail", attempt: row.attempt };
     }
-    if (!decision.retry && decision.reason !== "already_processed" && decision.reason !== "attempt_cap" && decision.reason !== "acknowledged") {
-      return { hangup: false, retry: false };
+    if (row.retryClaimed) {
+      const next = this.row(row.nightId, row.parentSlot, row.attempt + 1);
+      const stale = row.dispatchStatus === "dispatching" &&
+        row.dispatchStartedAt != null &&
+        this.now - row.dispatchStartedAt > 45_000 &&
+        !next?.callSid;
+      if (stale) {
+        row.dispatchStatus = "failed";
+        this.retryOpen = false;
+        this.outcomes.push("failed");
+        return { retry: false, reason: "dispatch_interrupted", attempt: row.attempt };
+      }
+      return { retry: false, reason: "already_processed", attempt: row.attempt };
     }
-    if (decision.reason === "acknowledged") {
-      return { hangup: true, retry: false };
+    if (row.attempt >= 3) {
+      row.retryClaimed = true;
+      this.retryOpen = false;
+      this.outcomes.push("no_answer");
+      return { retry: false, reason: "attempt_cap", attempt: row.attempt };
     }
-    if (decision.retry || decision.reason === "attempt_cap" || decision.reason === "already_processed") {
-      if (decision.retry) row.retryClaimed = true;
-      return {
-        hangup: true,
-        retry: decision.retry,
-        attempt: decision.attempt,
-      };
+    row.retryClaimed = true;
+    row.dispatchStatus = "dispatching";
+    row.dispatchStartedAt = this.now;
+    this.begin(row.nightId, row.parentSlot, row.attempt + 1);
+    return { retry: true, reason: "voicemail", attempt: row.attempt + 1 };
+  }
+
+  async isAcknowledged() {
+    return this.acknowledged;
+  }
+
+  async resolvePhone() {
+    return this.databasePhone;
+  }
+
+  async placeRetry(input: { to: string; attempt: number; nightId: string }) {
+    this.placed.push({ to: input.to, attempt: input.attempt, nightId: input.nightId });
+    if (this.placeResult === "throw") throw new Error("twilio unavailable");
+    if (!this.placeResult) return null;
+    return `${this.placeResult}-${input.attempt}`;
+  }
+
+  async bindSid(input: { nightId: string; parentSlot: 1 | 2; attempt: number; callSid: string }) {
+    this.bind(input.nightId, input.parentSlot, input.attempt, input.callSid);
+  }
+
+  async failDispatch(_nightId: string, _parentSlot: 1 | 2, attempt: number) {
+    const row = this.attempts.find((item) => item.attempt === attempt);
+    if (row && !row.callSid) row.dispatchStatus = "failed";
+    if (this.escalationAttempts <= attempt) {
+      this.retryOpen = false;
+      if (!this.acknowledged) this.outcomes.push("failed");
     }
-    return { hangup: true, retry: false };
+  }
+
+  async writeOutcome(input: { outcome: string }) {
+    if (this.outcomes.length === 0) this.outcomes.push(input.outcome);
+    this.retryOpen = false;
+  }
+
+  private row(nightId: string, parentSlot: 1 | 2, attempt: number) {
+    return this.attempts.find((item) =>
+      item.nightId === nightId && item.parentSlot === parentSlot && item.attempt === attempt
+    );
+  }
+
+  private create(nightId: string, parentSlot: 1 | 2, attempt: number) {
+    this.begin(nightId, parentSlot, attempt);
+    return this.row(nightId, parentSlot, attempt)!;
+  }
+
+  private findOrAttach(input: {
+    nightId: string;
+    parentSlot: 1 | 2;
+    attempt: number;
+    callSid: string;
+  }) {
+    const bySid = this.attempts.find((item) => item.callSid === input.callSid);
+    if (bySid) return bySid;
+    const row = this.row(input.nightId, input.parentSlot, input.attempt) ??
+      this.create(input.nightId, input.parentSlot, input.attempt);
+    if (!row.callSid) row.callSid = input.callSid;
+    return row;
   }
 }

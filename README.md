@@ -138,7 +138,7 @@ Enable the `pg_cron` and `pg_net` extensions first if the project does not alrea
 2. Put the Account SID, Auth Token, and number in the secrets above.
 3. `TWILIO_VOICE_WEBHOOK_BASE` must be the public Functions URL with no trailing slash.
 4. The `twilio-voice` function returns TwiML that says which teen missed curfew, last known distance/time, and **Press 1 to acknowledge**. Gather callbacks use `TWILIO_VOICE_WEBHOOK_BASE` so the action URL stays HTTPS.
-5. `twilio-status` records no-answer / busy / completed so Parent 2 can be called next. If answering-machine detection reports voicemail, Porchlight hangs up and retries that parent up to 3 calls total, and never retries after acknowledgement.
+5. `twilio-status` records no-answer / busy / completed so Parent 2 can be called next. Real curfew calls use answering-machine detection. If the call reaches voicemail, `twilio-voice` hangs up immediately, and `twilio-status` retries that parent only after the authenticated terminal callback confirms the prior `CallSid` ended. Retries stop at 3 calls total and never continue after acknowledgement. The synthetic test call does not use answering-machine detection or voicemail retries.
 6. Apply `supabase/migrations/20261224200000_voicemail_retry.sql` and redeploy `twilio-voice`, `twilio-status`, and `evaluate-curfews` before relying on voicemail retries.
 7. Parents must save the Twilio number as a contact and enable Emergency Bypass. Wake-up setup opens a prefilled Porchlight contact so the parent can tap Save.
 
