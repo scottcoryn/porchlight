@@ -1,3 +1,4 @@
+import Contacts
 import XCTest
 @testable import Porchlight
 
@@ -39,6 +40,25 @@ final class CurfewEngineTests: XCTestCase {
         XCTAssertEqual(PhoneNumberFormatter.validationMessage(""), PhoneNumberFormatter.emptyMessage)
         XCTAssertEqual(PhoneNumberFormatter.validationMessage("123"), PhoneNumberFormatter.invalidMessage)
         XCTAssertNil(PhoneNumberFormatter.validationMessage("4155550100"))
+    }
+
+    func testWakeUpContactPrefillAndSaveVersusCancel() {
+        XCTAssertEqual(WakeUpContactPrefill.givenName, "Porchlight")
+        XCTAssertEqual(WakeUpContactPrefill.familyName, "Wake-Up")
+        XCTAssertEqual(WakeUpContactPrefill.displayName, "Porchlight Wake-Up")
+        XCTAssertEqual(WakeUpContactPrefill.phoneNumber("  +15555550100  "), "+15555550100")
+        XCTAssertTrue(WakeUpContactPrefill.note.contains("Emergency Bypass"))
+        XCTAssertTrue(WakeUpContactPrefill.note.contains("Ringtone"))
+
+        let contact = WakeUpContactPrefill.mutableContact(alertNumber: " +15555550100 ")
+        XCTAssertEqual(contact.givenName, "Porchlight")
+        XCTAssertEqual(contact.familyName, "Wake-Up")
+        XCTAssertEqual(contact.organizationName, "Porchlight")
+        XCTAssertEqual(contact.phoneNumbers.first?.value.stringValue, "+15555550100")
+        XCTAssertEqual(contact.note, WakeUpContactPrefill.note)
+
+        XCTAssertTrue(WakeUpContactPrefill.marksContactSaved(completedWithContact: true))
+        XCTAssertFalse(WakeUpContactPrefill.marksContactSaved(completedWithContact: false))
     }
 
     func testWakeUpReadyRequiresContactBypassAndSavedPhone() {

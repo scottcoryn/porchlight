@@ -81,6 +81,7 @@ targets:
         NSLocationWhenInUseUsageDescription: Porchlight uses your location to know when you arrive home for tonight’s curfew.
         NSLocationAlwaysAndWhenInUseUsageDescription: Porchlight needs background location so a quiet arrival can be logged even when the app is closed. Parents are not shown a live map.
         NSLocationAlwaysUsageDescription: Porchlight needs background location so a quiet arrival can be logged even when the app is closed.
+        NSContactsUsageDescription: Porchlight saves its wake-up alert number as a contact so you can turn on Emergency Bypass and let overnight calls ring through Silent Mode.
         UIRequiredDeviceCapabilities:
           - arm64
         CFBundleURLTypes:
@@ -92,6 +93,8 @@ targets:
     dependencies:
       - target: PorchlightWidgets
         embed: true
+      - sdk: Contacts.framework
+      - sdk: ContactsUI.framework
     scheme:
       storeKitConfiguration: Porchlight/Resources/Porchlight.storekit
       testTargets:
@@ -103,6 +106,7 @@ targets:
       - PorchlightTests
     dependencies:
       - target: Porchlight
+      - sdk: Contacts.framework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.scottcoryn.porchlight.tests

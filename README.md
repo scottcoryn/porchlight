@@ -139,7 +139,7 @@ Enable the `pg_cron` and `pg_net` extensions first if the project does not alrea
 3. `TWILIO_VOICE_WEBHOOK_BASE` must be the public Functions URL with no trailing slash.
 4. The `twilio-voice` function returns TwiML that says which teen missed curfew, last known distance/time, and **Press 1 to acknowledge**.
 5. `twilio-status` records no-answer / busy / completed so Parent 2 can be called next.
-6. Parents must save the Twilio number as a contact and enable Emergency Bypass. The in-app Wake-up tab exports that `.vcf`.
+6. Parents must save the Twilio number as a contact and enable Emergency Bypass. Wake-up setup opens a prefilled Porchlight contact so the parent can tap Save.
 
 US A2P / voice compliance still applies to your Twilio account. Use a real parent phone number in E.164 format (`+1…`).
 
@@ -182,7 +182,7 @@ For TestFlight / App Store:
 2. Archive from Xcode (Any iOS Device) with a Distribution certificate.
 3. Upload the build.
 4. Add internal testers.
-5. On a real parent iPhone: install, sign in, create a family, export the contact card, enable Emergency Bypass, send a test wake-up call, and confirm it rings with Silent Mode and Sleep Focus on.
+5. On a real parent iPhone: install, sign in, create a family, save the Porchlight contact, enable Emergency Bypass, send a test wake-up call, and confirm it rings with Silent Mode and Sleep Focus on.
 6. On a real teen iPhone: join with the invite code, grant Always location, and confirm a home arrival is logged.
 
 Background location and phone calls cannot be fully proven in Simulator.

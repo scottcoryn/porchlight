@@ -4,7 +4,8 @@ import UIKit
 struct WakeUpSetupView: View {
     @EnvironmentObject private var model: AppModel
     @State private var testMessage: String?
-    @State private var exportError: String?
+    @State private var contactMessage: String?
+    @State private var showContactSheet = false
     @State private var phoneDraft = ""
     @State private var savingPhone = false
 
@@ -15,7 +16,7 @@ struct WakeUpSetupView: View {
                     Text("Wake-up call setup")
                         .font(Theme.headlineFont)
                         .foregroundStyle(Theme.textPrimary)
-                    Text("Porchlight calls this number only if a teen misses curfew and the first push is not acknowledged. Save the contact, then turn on Emergency Bypass so the call can break through Silent Mode and Sleep Focus.")
+                    Text("Porchlight calls this number only if a teen misses curfew and the first push is not acknowledged. Save the Porchlight contact, then turn on Emergency Bypass so the call can break through Silent Mode and Sleep Focus.")
                         .font(Theme.bodyFont)
                         .foregroundStyle(Theme.textSecondary)
                     Text("iOS does not let apps read whether Emergency Bypass is on, so Porchlight waits for you to confirm it.")
@@ -24,32 +25,34 @@ struct WakeUpSetupView: View {
 
                     PorchCard {
                         VStack(alignment: .leading, spacing: 10) {
-                            labeled("1", "Export the Porchlight contact card.")
-                            labeled("2", "Open the card and tap Create New Contact.")
-                            labeled("3", "Tap Edit, then Ringtone.")
-                            labeled("4", "Turn on Emergency Bypass.")
-                            labeled("5", "Repeat for Text Tone if you want SMS alerts later.")
-                            labeled("6", "Place a test call and confirm it rings on silent.")
+                            labeled("1", "Save the prefilled Porchlight contact.")
+                            labeled("2", "Open that contact, tap Edit, then Ringtone, and turn on Emergency Bypass.")
+                            labeled("3", "Place a test call and confirm it rings on silent.")
                         }
                     }
 
-                    Button("Export Porchlight contact card") {
-                        exportContactCard()
+                    Button("Save Porchlight contact") {
+                        contactMessage = nil
+                        if alertNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            contactMessage = "Porchlight does not have an alert number to save yet."
+                        } else {
+                            showContactSheet = true
+                        }
                     }
                     .buttonStyle(PorchButtonStyle())
 
-                    if let exportError {
-                        Text(exportError)
+                    if let contactMessage {
+                        Text(contactMessage)
                             .font(Theme.captionFont)
                             .foregroundStyle(Theme.statusAlert)
                     }
 
                     if model.contactExported {
-                        Text("Contact card shared — make sure you tapped Save in Contacts, then turn on Emergency Bypass.")
+                        Text("Contact saved. Open Porchlight Wake-Up in Contacts, tap Edit, then Ringtone, and turn on Emergency Bypass.")
                             .font(Theme.captionFont)
                             .foregroundStyle(Theme.statusSafe)
                     } else {
-                        Text("Step 1 is complete only after the share sheet hands the card to Contacts or another app.")
+                        Text("The contact is saved only after you tap Save or Done. Cancel leaves this step unfinished.")
                             .font(Theme.captionFont)
                             .foregroundStyle(Theme.textSecondary)
                     }
@@ -91,6 +94,14 @@ struct WakeUpSetupView: View {
             }
             .background(TwilightCanvas())
             .navigationTitle("Emergency Bypass")
+            .sheet(isPresented: $showContactSheet) {
+                WakeUpContactSheet(alertNumber: alertNumber) { saved in
+                    if saved {
+                        model.markContactExported()
+                    }
+                    showContactSheet = false
+                }
+            }
             .onAppear {
                 if phoneDraft.isEmpty {
                     phoneDraft = model.phoneE164
@@ -154,20 +165,6 @@ struct WakeUpSetupView: View {
             Text(text)
                 .font(Theme.bodyFont)
                 .foregroundStyle(Theme.textPrimary)
-        }
-    }
-
-    private func exportContactCard() {
-        exportError = nil
-        do {
-            let fileURL = try ContactCardExporter.writeTemporaryCard(phoneNumber: alertNumber)
-            ActivitySharePresenter.present(items: [fileURL]) { completed in
-                if completed {
-                    model.markContactExported()
-                }
-            }
-        } catch {
-            exportError = error.localizedDescription
         }
     }
 
