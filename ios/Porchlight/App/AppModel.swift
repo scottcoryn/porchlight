@@ -18,6 +18,8 @@ final class AppModel: ObservableObject {
     @Published var morningReportPushEnabled = true
     @Published var morningReportTime = MorningReportClock.defaultTime
     @Published var wakeUpReady: Bool
+    @Published var contactExported: Bool
+    @Published var emergencyBypassConfirmed: Bool
     private var liveActivityUserStopped = false
 
     let demo = DemoStore()
@@ -40,9 +42,13 @@ final class AppModel: ObservableObject {
         } else {
             resolvedDemoMode = !configured
         }
-        let storedWakeUpReady = UserDefaults.standard.object(forKey: "porchlight.wakeUpReady") as? Bool
+        let storedContactExported = UserDefaults.standard.bool(forKey: "porchlight.contactExported")
+        let storedBypassConfirmed = UserDefaults.standard.bool(forKey: "porchlight.emergencyBypassConfirmed")
         demoMode = resolvedDemoMode
-        wakeUpReady = storedWakeUpReady ?? false
+        contactExported = storedContactExported
+        emergencyBypassConfirmed = storedBypassConfirmed
+        wakeUpReady = storedContactExported && storedBypassConfirmed
+        UserDefaults.standard.set(wakeUpReady, forKey: "porchlight.wakeUpReady")
         if resolvedDemoMode {
             isSignedIn = true
             role = .parent
@@ -127,9 +133,25 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func markWakeUpReady() {
-        wakeUpReady = true
-        UserDefaults.standard.set(true, forKey: "porchlight.wakeUpReady")
+    func markContactExported() {
+        contactExported = true
+        UserDefaults.standard.set(true, forKey: "porchlight.contactExported")
+        refreshWakeUpReady()
+    }
+
+    func setEmergencyBypassConfirmed(_ confirmed: Bool) {
+        emergencyBypassConfirmed = confirmed
+        UserDefaults.standard.set(confirmed, forKey: "porchlight.emergencyBypassConfirmed")
+        refreshWakeUpReady()
+    }
+
+    func clearAuthError() {
+        errorMessage = nil
+    }
+
+    private func refreshWakeUpReady() {
+        wakeUpReady = contactExported && emergencyBypassConfirmed
+        UserDefaults.standard.set(wakeUpReady, forKey: "porchlight.wakeUpReady")
     }
 
     var allHomeStreak: Int {
@@ -139,6 +161,7 @@ final class AppModel: ObservableObject {
     }
 
     func setDemoMode(_ enabled: Bool) {
+        clearAuthError()
         demoMode = enabled
         UserDefaults.standard.set(enabled, forKey: "porchlight.demoMode")
         if enabled {

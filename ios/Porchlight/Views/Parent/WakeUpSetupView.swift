@@ -17,6 +17,9 @@ struct WakeUpSetupView: View {
                     Text("Porchlight calls this number only if a teen misses curfew and the first push is not acknowledged. Save the contact, then turn on Emergency Bypass so the call can break through Silent Mode and Sleep Focus.")
                         .font(Theme.bodyFont)
                         .foregroundStyle(Theme.textSecondary)
+                    Text("iOS does not let apps read whether Emergency Bypass is on, so Porchlight waits for you to confirm it.")
+                        .font(Theme.captionFont)
+                        .foregroundStyle(Theme.textSecondary)
 
                     PorchCard {
                         VStack(alignment: .leading, spacing: 10) {
@@ -32,11 +35,25 @@ struct WakeUpSetupView: View {
                     Button("Export Porchlight contact card") {
                         shareURL = try? ContactCardExporter.writeTemporaryCard(phoneNumber: alertNumber)
                         showShare = shareURL != nil
-                        if shareURL != nil {
-                            model.markWakeUpReady()
-                        }
                     }
                     .buttonStyle(PorchButtonStyle())
+
+                    if model.contactExported {
+                        Text("Contact card saved.")
+                            .font(Theme.captionFont)
+                            .foregroundStyle(Theme.statusSafe)
+                    } else {
+                        Text("Step 1 is complete only after the share sheet finishes saving or sharing the card.")
+                            .font(Theme.captionFont)
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+
+                    Toggle("I turned on Emergency Bypass in Contacts", isOn: Binding(
+                        get: { model.emergencyBypassConfirmed },
+                        set: { model.setEmergencyBypassConfirmed($0) }
+                    ))
+                    .tint(Theme.accentAmber)
+                    .foregroundStyle(Theme.textPrimary)
 
                     Button("Send Test Wake-Up Call") {
                         Task { await sendTest() }
@@ -55,7 +72,11 @@ struct WakeUpSetupView: View {
             .navigationTitle("Emergency Bypass")
             .sheet(isPresented: $showShare) {
                 if let shareURL {
-                    ShareSheet(items: [shareURL])
+                    ShareSheet(items: [shareURL]) { completed in
+                        if completed {
+                            model.markContactExported()
+                        }
+                    }
                 }
             }
         }
@@ -94,8 +115,15 @@ struct WakeUpSetupView: View {
 
 struct ShareSheet: UIViewControllerRepresentable {
     var items: [Any]
+    var onComplete: ((Bool) -> Void)? = nil
+
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, completed, _, _ in
+            onComplete?(completed)
+        }
+        return controller
     }
+
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }

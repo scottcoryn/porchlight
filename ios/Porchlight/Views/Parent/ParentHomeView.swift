@@ -659,8 +659,8 @@ struct TonightParentView: View {
             Button { showBypass = true } label: {
                 metricTile(
                     eyebrow: "WAKE-UP CALL",
-                    value: model.wakeUpReady ? "Ready" : "Set up",
-                    detail: model.wakeUpReady ? "Rings through silent" : "Tap to set up",
+                    value: model.wakeUpReady ? "Ready" : "Setup needed",
+                    detail: model.wakeUpReady ? "Rings through silent" : "Tap to finish",
                     valueColor: model.wakeUpReady ? Color(hex: 0x4CD4A0) : Color(hex: 0xFFB84D)
                 )
             }

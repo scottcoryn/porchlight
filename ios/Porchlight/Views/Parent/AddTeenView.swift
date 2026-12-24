@@ -10,6 +10,7 @@ struct AddTeenView: View {
     @State private var weeknight = AddTeenView.date(from: "22:00")
     @State private var weekend = AddTeenView.date(from: "23:30")
     @State private var showShare = false
+    @State private var errorText: String?
 
     var body: some View {
         NavigationStack {
@@ -23,10 +24,19 @@ struct AddTeenView: View {
                                 .tint(Theme.accentAmber)
                             DatePicker("Weekend curfew", selection: $weekend, displayedComponents: .hourAndMinute)
                                 .tint(Theme.accentAmber)
+                            if let errorText {
+                                Text(errorText)
+                                    .font(Theme.captionFont)
+                                    .foregroundStyle(Theme.statusAlert)
+                            }
                         }
                         Button("Add teen") {
                             let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !trimmed.isEmpty else { return }
+                            guard !trimmed.isEmpty else {
+                                errorText = "Enter a teen's name."
+                                return
+                            }
+                            errorText = nil
                             demo.addTeen(
                                 name: trimmed,
                                 weeknight: clock(weeknight),
@@ -36,7 +46,10 @@ struct AddTeenView: View {
                             dismiss()
                         }
                         .buttonStyle(PorchButtonStyle())
-                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .opacity(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.72 : 1)
+                        .onChange(of: name) { _, _ in
+                            errorText = nil
+                        }
                     } else {
                         GlassSection(title: "Pair another teen") {
                             Text("Share this family invite code. The teen installs Porchlight, chooses Teen Mode, and joins with the code.")

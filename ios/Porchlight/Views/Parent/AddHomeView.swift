@@ -1,4 +1,3 @@
-import CoreLocation
 import SwiftUI
 
 struct AddHomeView: View {
@@ -28,7 +27,8 @@ struct AddHomeView: View {
                         Task { await save() }
                     }
                     .buttonStyle(PorchButtonStyle())
-                    .disabled(busy || label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(busy)
+                    .opacity(canSave ? 1 : 0.72)
                 }
                 .padding(20)
             }
@@ -39,38 +39,36 @@ struct AddHomeView: View {
                     Button("Close") { dismiss() }
                 }
             }
+            .onChange(of: label) { _, _ in errorText = nil }
+            .onChange(of: address) { _, _ in errorText = nil }
         }
         .preferredColorScheme(.dark)
     }
 
+    private var canSave: Bool {
+        !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private func save() async {
-        busy = true
-        defer { busy = false }
         let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedAddress = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedLabel.isEmpty {
+            errorText = "Enter a home label."
+            return
+        }
+        if trimmedAddress.isEmpty {
+            errorText = "Enter a street address."
+            return
+        }
+        busy = true
+        defer { busy = false }
         do {
-            let coordinate = try await geocode(trimmedAddress)
+            let coordinate = try await AddressGeocoder.coordinate(for: trimmedAddress)
             await model.addHome(label: trimmedLabel, address: trimmedAddress, coordinate: coordinate)
             dismiss()
         } catch {
-            if model.demoMode {
-                await model.addHome(
-                    label: trimmedLabel,
-                    address: trimmedAddress,
-                    coordinate: Coordinate(lat: 37.7849, lng: -122.4094)
-                )
-                dismiss()
-            } else {
-                errorText = "Could not find that address. Try a fuller street address."
-            }
+            errorText = AddressGeocoder.failureMessage
         }
-    }
-
-    private func geocode(_ address: String) async throws -> Coordinate {
-        let placemarks = try await CLGeocoder().geocodeAddressString(address)
-        guard let location = placemarks.first?.location else {
-            throw NSError(domain: "Porchlight", code: 1)
-        }
-        return Coordinate(lat: location.coordinate.latitude, lng: location.coordinate.longitude)
     }
 }

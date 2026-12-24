@@ -95,17 +95,36 @@ struct AuthView: View {
             }
         }
         .frame(maxWidth: .infinity)
+        .onChange(of: isSignUp) { _, _ in
+            model.clearAuthError()
+        }
+        .onChange(of: email) { _, _ in
+            model.clearAuthError()
+        }
+        .onChange(of: password) { _, _ in
+            model.clearAuthError()
+        }
+        .onAppear {
+            model.clearAuthError()
+        }
     }
 
     private func submitEmail() async {
+        let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedPassword = password.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let message = AuthFormValidator.message(email: trimmedEmail, password: trimmedPassword, isSignUp: isSignUp) {
+            model.errorMessage = message
+            return
+        }
         busy = true
         defer { busy = false }
         do {
             let session = isSignUp
-                ? try await APIClient.shared.signUp(email: email, password: password, displayName: displayName)
-                : try await APIClient.shared.signIn(email: email, password: password)
+                ? try await APIClient.shared.signUp(email: trimmedEmail, password: trimmedPassword, displayName: displayName)
+                : try await APIClient.shared.signIn(email: trimmedEmail, password: trimmedPassword)
             SessionStore.save(token: session.token, userId: session.userId)
             model.displayName = displayName
+            model.clearAuthError()
             model.isSignedIn = true
             await model.refreshFamily()
         } catch {

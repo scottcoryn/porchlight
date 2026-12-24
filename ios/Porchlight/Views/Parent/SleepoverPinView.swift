@@ -1,4 +1,3 @@
-import CoreLocation
 import SwiftUI
 
 struct SleepoverPinView: View {
@@ -36,6 +35,7 @@ struct SleepoverPinView: View {
                     }
                     .buttonStyle(PorchButtonStyle())
                     .disabled(busy)
+                    .opacity(canSave ? 1 : 0.72)
                 }
                 .padding(20)
             }
@@ -46,33 +46,41 @@ struct SleepoverPinView: View {
                     Button("Close") { dismiss() }
                 }
             }
+            .onChange(of: label) { _, _ in errorText = nil }
+            .onChange(of: address) { _, _ in errorText = nil }
         }
         .preferredColorScheme(.dark)
     }
 
+    private var canSave: Bool {
+        !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private func save() async {
+        let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedAddress = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedLabel.isEmpty {
+            errorText = "Enter a label for tonight's address."
+            return
+        }
+        if trimmedAddress.isEmpty {
+            errorText = "Enter a street address."
+            return
+        }
         busy = true
         defer { busy = false }
         do {
-            let coordinate: Coordinate
-            if model.demoMode {
-                coordinate = Coordinate(lat: 37.7899, lng: -122.4094)
-            } else {
-                let placemarks = try await CLGeocoder().geocodeAddressString(address)
-                guard let location = placemarks.first?.location else {
-                    throw NSError(domain: "Porchlight", code: 1)
-                }
-                coordinate = Coordinate(lat: location.coordinate.latitude, lng: location.coordinate.longitude)
-            }
+            let coordinate = try await AddressGeocoder.coordinate(for: trimmedAddress)
             await model.saveSleepover(
                 teenId: teenId,
-                label: label.trimmingCharacters(in: .whitespacesAndNewlines),
-                address: address.trimmingCharacters(in: .whitespacesAndNewlines),
+                label: trimmedLabel,
+                address: trimmedAddress,
                 coordinate: coordinate
             )
             dismiss()
         } catch {
-            errorText = "Could not pin that address."
+            errorText = AddressGeocoder.failureMessage
         }
     }
 }
