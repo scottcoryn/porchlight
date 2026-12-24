@@ -6,8 +6,72 @@ struct ResolvedStreetAddress {
     var coordinate: Coordinate
 }
 
+struct StructuredAddress: Equatable {
+    var street = ""
+    var city = ""
+    var state = ""
+    var zip = ""
+
+    var trimmedStreet: String { street.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var trimmedCity: String { city.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var trimmedState: String { state.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var trimmedZip: String { zip.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var composed: String {
+        "\(trimmedStreet), \(trimmedCity), \(trimmedState) \(trimmedZip)"
+    }
+
+    var validationMessage: String? {
+        if trimmedStreet.isEmpty || trimmedCity.isEmpty || trimmedState.isEmpty || trimmedZip.isEmpty {
+            return "Enter street address, city, state, and ZIP."
+        }
+        if !AddressGeocoder.looksLikeStreetAddress(trimmedStreet) {
+            return AddressGeocoder.failureMessage
+        }
+        let zipDigits = trimmedZip.filter(\.isNumber)
+        if zipDigits.count < 5 {
+            return "Enter a 5-digit ZIP code."
+        }
+        return nil
+    }
+}
+
+enum PhoneValidator {
+    static func normalizedOptionalE164(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return nil }
+        let digits = trimmed.filter(\.isNumber)
+        if trimmed.hasPrefix("+"), digits.count >= 8, digits.count <= 15 {
+            return "+\(digits)"
+        }
+        if digits.count == 10 {
+            return "+1\(digits)"
+        }
+        if digits.count == 11, digits.hasPrefix("1") {
+            return "+\(digits)"
+        }
+        return nil
+    }
+
+    static func validationMessage(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return nil }
+        if normalizedOptionalE164(trimmed) == nil {
+            return "Enter a 10-digit US phone number, or leave wake-up phone blank."
+        }
+        return nil
+    }
+}
+
 enum AddressGeocoder {
     static let failureMessage = "Couldn't find that street address. Enter a full street address, city, and state (for example, 123 Main St, South Bend, IN)."
+
+    static func resolve(_ address: StructuredAddress) async throws -> ResolvedStreetAddress {
+        if let message = address.validationMessage {
+            throw APIError.message(message)
+        }
+        return try await resolve(address.composed)
+    }
 
     static func looksLikeStreetAddress(_ address: String) -> Bool {
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -7,6 +7,12 @@ Deno.serve(async (req) => {
   try {
     const { user } = await requireUser(req);
     const body = await req.json();
+    const phone = typeof body.phone_e164 === "string" && body.phone_e164.trim()
+      ? body.phone_e164.trim()
+      : null;
+    const displayName = typeof body.display_name === "string" && body.display_name.trim()
+      ? body.display_name.trim()
+      : null;
     const code = String(body.invite_code ?? "").trim().toUpperCase();
     const role = body.role === "teen" ? "teen" : "parent";
     if (code.length !== 6) return jsonResponse({ error: "Invite code must be 6 characters" }, 400);
@@ -52,10 +58,10 @@ Deno.serve(async (req) => {
       });
     }
 
-    if (body.display_name || body.phone_e164) {
+    if (displayName || phone) {
       await admin.from("profiles").update({
-        display_name: body.display_name,
-        phone_e164: body.phone_e164,
+        ...(displayName ? { display_name: displayName } : {}),
+        phone_e164: phone,
       }).eq("id", user.id);
     }
 

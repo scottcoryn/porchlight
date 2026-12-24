@@ -113,7 +113,7 @@ final class APIClient {
     }
 
     func invoke(_ name: String, body: [String: Any] = [:]) async throws -> [String: Any] {
-        var request = URLRequest(url: AppConfig.supabaseURL.appending(path: "functions/v1/\(name)"))
+        var request = URLRequest(url: Self.supabaseURL("functions/v1/\(name)"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(AppConfig.supabaseAnonKey, forHTTPHeaderField: "apikey")
@@ -121,24 +121,43 @@ final class APIClient {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await URLSession.shared.data(for: request)
-        let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
-        if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
-            throw APIError.message(json["error"] as? String ?? "Request failed")
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
+                throw APIError.message(json["error"] as? String ?? "Request failed")
+            }
+            return json
+        } catch let error as APIError {
+            throw error
+        } catch let error as URLError {
+            throw AuthErrorMapper.networkError(error)
         }
-        return json
     }
 
     func restGet(_ path: String) async throws -> Any {
-        var request = URLRequest(url: AppConfig.supabaseURL.appending(path: "rest/v1/\(path)"))
+        var request = URLRequest(url: Self.supabaseURL("rest/v1/\(path)"))
         request.setValue(AppConfig.supabaseAnonKey, forHTTPHeaderField: "apikey")
         request.setValue("Bearer \(SessionStore.accessToken ?? AppConfig.supabaseAnonKey)", forHTTPHeaderField: "Authorization")
-        let (data, _) = try await URLSession.shared.data(for: request)
-        return try JSONSerialization.jsonObject(with: data)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let json = try JSONSerialization.jsonObject(with: data)
+            if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
+                let message = (json as? [String: Any])?["message"] as? String
+                    ?? (json as? [String: Any])?["error"] as? String
+                    ?? "Could not load family data"
+                throw APIError.message(message)
+            }
+            return json
+        } catch let error as APIError {
+            throw error
+        } catch let error as URLError {
+            throw AuthErrorMapper.networkError(error)
+        }
     }
 
     func restPatch(_ path: String, body: [String: Any]) async throws {
-        var request = URLRequest(url: AppConfig.supabaseURL.appending(path: "rest/v1/\(path)"))
+        var request = URLRequest(url: Self.supabaseURL("rest/v1/\(path)"))
         request.httpMethod = "PATCH"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(AppConfig.supabaseAnonKey, forHTTPHeaderField: "apikey")
@@ -152,7 +171,7 @@ final class APIClient {
     }
 
     func restDelete(_ path: String) async throws {
-        var request = URLRequest(url: AppConfig.supabaseURL.appending(path: "rest/v1/\(path)"))
+        var request = URLRequest(url: Self.supabaseURL("rest/v1/\(path)"))
         request.httpMethod = "DELETE"
         request.setValue(AppConfig.supabaseAnonKey, forHTTPHeaderField: "apikey")
         request.setValue("Bearer \(SessionStore.accessToken ?? AppConfig.supabaseAnonKey)", forHTTPHeaderField: "Authorization")
@@ -163,7 +182,7 @@ final class APIClient {
     }
 
     func restUpsert(_ path: String, body: [String: Any]) async throws {
-        var request = URLRequest(url: AppConfig.supabaseURL.appending(path: "rest/v1/\(path)"))
+        var request = URLRequest(url: Self.supabaseURL("rest/v1/\(path)"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(AppConfig.supabaseAnonKey, forHTTPHeaderField: "apikey")
@@ -174,6 +193,11 @@ final class APIClient {
         if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
             throw APIError.message("Could not save tonight's override")
         }
+    }
+
+    static func supabaseURL(_ pathAndQuery: String) -> URL {
+        let base = AppConfig.supabaseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return URL(string: "\(base)/\(pathAndQuery)") ?? AppConfig.supabaseURL
     }
 
     private func authJSON(path: String, body: [String: Any], redirect: Bool = false) async throws -> [String: Any] {

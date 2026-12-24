@@ -5,7 +5,7 @@ struct SleepoverPinView: View {
     @Environment(\.dismiss) private var dismiss
     let teenId: UUID
     @State private var label = "Sleepover: Jake's"
-    @State private var address = "9 Oak Court"
+    @State private var homeAddress = StructuredAddress()
     @State private var busy = false
     @State private var errorText: String?
 
@@ -19,8 +19,7 @@ struct SleepoverPinView: View {
                     GlassSection(title: nil) {
                         TextField("Label", text: $label)
                             .twilightGlassField()
-                        TextField("Tonight's address", text: $address)
-                            .twilightGlassField()
+                        StructuredAddressFields(address: $homeAddress)
                         Text("This pin lasts for tonight only and expires tomorrow morning.")
                             .font(Theme.captionFont)
                             .foregroundStyle(Theme.textSecondary)
@@ -47,35 +46,30 @@ struct SleepoverPinView: View {
                 }
             }
             .onChange(of: label) { _, _ in errorText = nil }
-            .onChange(of: address) { _, _ in errorText = nil }
+            .onChange(of: homeAddress) { _, _ in errorText = nil }
         }
         .preferredColorScheme(.dark)
     }
 
     private var canSave: Bool {
         !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && homeAddress.validationMessage == nil
     }
 
     private func save() async {
         let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedAddress = address.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedLabel.isEmpty {
             errorText = "Enter a label for tonight's address."
             return
         }
-        if trimmedAddress.isEmpty {
-            errorText = "Enter a street address."
-            return
-        }
-        if !AddressGeocoder.looksLikeStreetAddress(trimmedAddress) {
-            errorText = AddressGeocoder.failureMessage
+        if let message = homeAddress.validationMessage {
+            errorText = message
             return
         }
         busy = true
         defer { busy = false }
         do {
-            let resolved = try await AddressGeocoder.resolve(trimmedAddress)
+            let resolved = try await AddressGeocoder.resolve(homeAddress)
             await model.saveSleepover(
                 teenId: teenId,
                 label: trimmedLabel,
@@ -84,7 +78,7 @@ struct SleepoverPinView: View {
             )
             dismiss()
         } catch {
-            errorText = AddressGeocoder.failureMessage
+            errorText = error.localizedDescription
         }
     }
 }

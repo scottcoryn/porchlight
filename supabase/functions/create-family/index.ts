@@ -8,6 +8,12 @@ Deno.serve(async (req) => {
     const { user } = await requireUser(req);
     const body = await req.json();
     const admin = serviceClient();
+    const phone = typeof body.phone_e164 === "string" && body.phone_e164.trim()
+      ? body.phone_e164.trim()
+      : null;
+    const displayName = typeof body.display_name === "string" && body.display_name.trim()
+      ? body.display_name.trim()
+      : "Parent";
 
     const { data: existing } = await admin
       .from("family_members")
@@ -48,12 +54,13 @@ Deno.serve(async (req) => {
       .single();
     if (error || !family) return jsonResponse({ error: error?.message ?? "Create failed" }, 400);
 
-    await admin.from("family_members").insert({
+    const { error: memberError } = await admin.from("family_members").insert({
       family_id: family.id,
       user_id: user.id,
       role: "parent",
       parent_slot: 1,
     });
+    if (memberError) return jsonResponse({ error: memberError.message }, 400);
 
     if (family.home_lat != null && family.home_lng != null) {
       await admin.from("home_locations").insert({
@@ -67,21 +74,20 @@ Deno.serve(async (req) => {
       });
     }
 
-    await admin.from("caregivers").insert({
+    const { error: caregiverError } = await admin.from("caregivers").insert({
       family_id: family.id,
       user_id: user.id,
-      display_name: body.display_name ?? "Parent",
+      display_name: displayName,
       role: "Parent",
-      phone_e164: body.phone_e164 ?? null,
+      phone_e164: phone,
       alert_enabled: true,
     });
+    if (caregiverError) return jsonResponse({ error: caregiverError.message }, 400);
 
-    if (body.display_name || body.phone_e164) {
-      await admin.from("profiles").update({
-        display_name: body.display_name,
-        phone_e164: body.phone_e164,
-      }).eq("id", user.id);
-    }
+    await admin.from("profiles").update({
+      display_name: displayName,
+      phone_e164: phone,
+    }).eq("id", user.id);
 
     return jsonResponse({ family });
   } catch (error) {

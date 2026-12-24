@@ -16,6 +16,30 @@ final class CurfewEngineTests: XCTestCase {
         XCTAssertTrue(AddressGeocoder.looksLikeStreetAddress("9 Oak Court"))
     }
 
+    func testStructuredAddressRequiresStreetCityStateAndZIP() {
+        var address = StructuredAddress()
+        XCTAssertEqual(address.validationMessage, "Enter street address, city, state, and ZIP.")
+        address.street = "1 Dr Carlton B Goodlett Pl"
+        address.city = "San Francisco"
+        address.state = "CA"
+        address.zip = "94102"
+        XCTAssertNil(address.validationMessage)
+        XCTAssertEqual(address.composed, "1 Dr Carlton B Goodlett Pl, San Francisco, CA 94102")
+    }
+
+    func testWakeUpPhoneIsOptionalAndNormalizesTenDigits() {
+        XCTAssertNil(PhoneValidator.validationMessage(""))
+        XCTAssertNil(PhoneValidator.normalizedOptionalE164(""))
+        XCTAssertEqual(PhoneValidator.normalizedOptionalE164("4155550100"), "+14155550100")
+        XCTAssertNotNil(PhoneValidator.validationMessage("123"))
+    }
+
+    func testRestURLKeepsPostgRESTQuerySeparator() {
+        let url = APIClient.supabaseURL("rest/v1/family_members?user_id=eq.abc&select=*")
+        XCTAssertEqual(url.absoluteString.contains("family_members?user_id=eq.abc"), true)
+        XCTAssertFalse(url.absoluteString.contains("%3F"))
+    }
+
     func testHomeGeofenceUsesConfiguredRadius() {
         let home = Coordinate(lat: 37.7749, lng: -122.4194)
         let sample = HeartbeatSample(

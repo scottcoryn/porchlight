@@ -4,7 +4,7 @@ struct AddHomeView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var label = ""
-    @State private var address = ""
+    @State private var homeAddress = StructuredAddress()
     @State private var busy = false
     @State private var errorText: String?
 
@@ -15,8 +15,7 @@ struct AddHomeView: View {
                     GlassSection(title: "Home") {
                         TextField("Label, e.g. Mom's House", text: $label)
                             .twilightGlassField()
-                        TextField("Street address", text: $address)
-                            .twilightGlassField()
+                        StructuredAddressFields(address: $homeAddress)
                         if let errorText {
                             Text(errorText)
                                 .font(Theme.captionFont)
@@ -40,39 +39,34 @@ struct AddHomeView: View {
                 }
             }
             .onChange(of: label) { _, _ in errorText = nil }
-            .onChange(of: address) { _, _ in errorText = nil }
+            .onChange(of: homeAddress) { _, _ in errorText = nil }
         }
         .preferredColorScheme(.dark)
     }
 
     private var canSave: Bool {
         !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && homeAddress.validationMessage == nil
     }
 
     private func save() async {
         let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedAddress = address.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedLabel.isEmpty {
             errorText = "Enter a home label."
             return
         }
-        if trimmedAddress.isEmpty {
-            errorText = "Enter a street address."
-            return
-        }
-        if !AddressGeocoder.looksLikeStreetAddress(trimmedAddress) {
-            errorText = AddressGeocoder.failureMessage
+        if let message = homeAddress.validationMessage {
+            errorText = message
             return
         }
         busy = true
         defer { busy = false }
         do {
-            let resolved = try await AddressGeocoder.resolve(trimmedAddress)
+            let resolved = try await AddressGeocoder.resolve(homeAddress)
             await model.addHome(label: trimmedLabel, address: resolved.formattedAddress, coordinate: resolved.coordinate)
             dismiss()
         } catch {
-            errorText = AddressGeocoder.failureMessage
+            errorText = error.localizedDescription
         }
     }
 }

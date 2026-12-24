@@ -383,20 +383,101 @@ final class AppModel: ObservableObject {
         await notifications.requestAuthorization()
         location.requestPermissions()
         if demoMode { return }
+        await refreshBootstrap()
+    }
+
+    func refreshBootstrap() async {
         await refreshFamily()
+    }
+
+    func createFamily(
+        name: String,
+        address: String,
+        coordinate: Coordinate,
+        radiusM: Int,
+        phoneE164: String?
+    ) async throws {
+        var body: [String: Any] = [
+            "name": name,
+            "home_address": address,
+            "home_lat": coordinate.lat,
+            "home_lng": coordinate.lng,
+            "geofence_radius_m": radiusM,
+            "display_name": displayName,
+            "timezone": TimeZone.current.identifier
+        ]
+        if let phoneE164, !phoneE164.isEmpty {
+            body["phone_e164"] = phoneE164
+        } else {
+            body["phone_e164"] = NSNull()
+        }
+        do {
+            _ = try await APIClient.shared.invoke("create-family", body: body)
+        } catch {
+            let message = error.localizedDescription
+            if message.localizedCaseInsensitiveContains("already in a family") {
+                await refreshFamily()
+                if family != nil {
+                    errorMessage = nil
+                    return
+                }
+            }
+            errorMessage = message
+            throw error
+        }
+        self.phoneE164 = phoneE164 ?? ""
+        await refreshFamily()
+        guard family != nil else {
+            let message = errorMessage ?? "Family was created, but Porchlight could not load Tonight. Try again."
+            errorMessage = message
+            throw APIError.message(message)
+        }
+        errorMessage = nil
+    }
+
+    func joinFamily(inviteCode: String, role: FamilyRole, phoneE164: String?) async throws {
+        var body: [String: Any] = [
+            "invite_code": inviteCode,
+            "role": role.rawValue,
+            "display_name": displayName
+        ]
+        if let phoneE164, !phoneE164.isEmpty {
+            body["phone_e164"] = phoneE164
+        } else {
+            body["phone_e164"] = NSNull()
+        }
+        do {
+            _ = try await APIClient.shared.invoke("join-family", body: body)
+        } catch {
+            errorMessage = error.localizedDescription
+            throw error
+        }
+        self.phoneE164 = phoneE164 ?? ""
+        await refreshFamily()
+        guard family != nil else {
+            let message = errorMessage ?? "Joined the family, but Porchlight could not load Tonight. Try again."
+            errorMessage = message
+            throw APIError.message(message)
+        }
+        errorMessage = nil
     }
 
     func refreshFamily() async {
         guard !demoMode, let userId = SessionStore.userId else { return }
         do {
-            let memberships = try await APIClient.shared.restGet("family_members?user_id=eq.\(userId)&select=*") as? [[String: Any]] ?? []
+            let membershipPayload = try await APIClient.shared.restGet("family_members?user_id=eq.\(userId)&select=*")
+            guard let memberships = membershipPayload as? [[String: Any]] else {
+                throw APIError.message("Could not read family membership.")
+            }
             guard let membership = memberships.first,
                   let familyId = membership["family_id"] as? String else { return }
             role = (membership["role"] as? String) == "teen" ? .teen : .parent
             morningReportPushEnabled = membership["morning_report_push_enabled"] as? Bool ?? true
             morningReportTime = MorningReportClock.normalized(Self.clockValue(membership["morning_report_time"], fallback: MorningReportClock.defaultTime))
-            let families = try await APIClient.shared.restGet("families?id=eq.\(familyId)&select=*") as? [[String: Any]] ?? []
-            guard let row = families.first else { return }
+            let familiesPayload = try await APIClient.shared.restGet("families?id=eq.\(familyId)&select=*")
+            guard let families = familiesPayload as? [[String: Any]], let row = families.first else {
+                throw APIError.message("Could not load the family record.")
+            }
             let teens = try await loadTeens(familyId: familyId)
             let homes = try await loadHomes(familyId: familyId)
             let caregivers = try await loadCaregivers(familyId: familyId)
