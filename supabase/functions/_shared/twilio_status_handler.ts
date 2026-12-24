@@ -60,7 +60,15 @@ export async function handleTwilioStatus(
     return jsonResponse({ error: "Unable to record terminal call status" }, 503);
   }
 
-  if (terminal.acknowledged || await runtime.isAcknowledged(nightId)) {
+  let acknowledged = terminal.acknowledged;
+  if (!acknowledged) {
+    try {
+      acknowledged = await runtime.isAcknowledged(nightId);
+    } catch {
+      return jsonResponse({ error: "Unable to read acknowledgement state" }, 503);
+    }
+  }
+  if (acknowledged) {
     await runtime.writeOutcome({ nightId, parentSlot, outcome: "answered_acked" });
     return jsonResponse({ ok: true, outcome: "answered_acked" });
   }
@@ -84,9 +92,18 @@ export async function handleTwilioStatus(
       return jsonResponse({ ok: true, retry: false, reason: claim.reason });
     }
 
-    if (await runtime.isAcknowledged(nightId)) {
-      await runtime.failDispatch(nightId, parentSlot, claim.attempt ?? attempt + 1);
-      return jsonResponse({ ok: true, retry: false, reason: "acknowledged" });
+    try {
+      if (await runtime.isAcknowledged(nightId)) {
+        await runtime.failDispatch(nightId, parentSlot, claim.attempt ?? attempt + 1);
+        return jsonResponse({ ok: true, retry: false, reason: "acknowledged" });
+      }
+    } catch {
+      try {
+        await runtime.failDispatch(nightId, parentSlot, claim.attempt ?? attempt + 1);
+      } catch {
+        return jsonResponse({ error: "Unable to release retry dispatch" }, 503);
+      }
+      return jsonResponse({ error: "Unable to read acknowledgement state" }, 503);
     }
 
     const destination = trustedRetryDestination({
@@ -95,7 +112,11 @@ export async function handleTwilioStatus(
     });
     const nextAttempt = claim.attempt ?? attempt + 1;
     if (!destination) {
-      await runtime.failDispatch(nightId, parentSlot, nextAttempt);
+      try {
+        await runtime.failDispatch(nightId, parentSlot, nextAttempt);
+      } catch {
+        return jsonResponse({ error: "Unable to release retry dispatch" }, 503);
+      }
       return jsonResponse({ ok: true, retry: false, reason: "missing_destination" });
     }
 
@@ -111,15 +132,23 @@ export async function handleTwilioStatus(
       sid = null;
     }
     if (!sid) {
-      await runtime.failDispatch(nightId, parentSlot, nextAttempt);
+      try {
+        await runtime.failDispatch(nightId, parentSlot, nextAttempt);
+      } catch {
+        return jsonResponse({ error: "Unable to release retry dispatch" }, 503);
+      }
       return jsonResponse({ ok: true, retry: false, reason: "dispatch_failed" });
     }
-    await runtime.bindSid({
-      nightId,
-      parentSlot,
-      attempt: nextAttempt,
-      callSid: sid,
-    });
+    try {
+      await runtime.bindSid({
+        nightId,
+        parentSlot,
+        attempt: nextAttempt,
+        callSid: sid,
+      });
+    } catch {
+      return jsonResponse({ error: "Retry placed but CallSid was not recorded" }, 503);
+    }
     return jsonResponse({ ok: true, retry: true, attempt: nextAttempt });
   }
 

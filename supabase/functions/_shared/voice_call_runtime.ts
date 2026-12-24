@@ -162,9 +162,12 @@ export function supabaseVoiceRuntime(admin: SupabaseClient = serviceClient()): V
       };
     },
     async isAcknowledged(nightId) {
-      const { data: night } = await admin.from("nights").select("status").eq("id", nightId).maybeSingle();
-      const { data: escalation } = await admin.from("escalations").select("acknowledged_at").eq("night_id", nightId).maybeSingle();
-      return night?.status === "acknowledged" || Boolean(escalation?.acknowledged_at);
+      const night = await admin.from("nights").select("status").eq("id", nightId).maybeSingle();
+      const escalation = await admin.from("escalations").select("acknowledged_at").eq("night_id", nightId).maybeSingle();
+      if (night.error || escalation.error) {
+        throw new Error(night.error?.message ?? escalation.error?.message ?? "acknowledgement lookup failed");
+      }
+      return night.data?.status === "acknowledged" || Boolean(escalation.data?.acknowledged_at);
     },
     resolvePhone(nightId, parentSlot) {
       return resolveWakeCallPhone(admin, nightId, parentSlot);
@@ -173,19 +176,25 @@ export function supabaseVoiceRuntime(admin: SupabaseClient = serviceClient()): V
       return placeVoiceCall({ ...input, machineDetection: true });
     },
     async bindSid(input) {
-      await admin.rpc("bind_voice_call_sid", {
+      const { data, error } = await admin.rpc("bind_voice_call_sid", {
         p_night_id: input.nightId,
         p_parent_slot: input.parentSlot,
         p_attempt: input.attempt,
         p_call_sid: input.callSid,
       });
+      if (error || data?.ok === false) {
+        throw new Error(error?.message ?? String(data?.reason ?? "bind_voice_call_sid failed"));
+      }
     },
     async failDispatch(nightId, parentSlot, attempt) {
-      await admin.rpc("fail_voice_dispatch", {
+      const { data, error } = await admin.rpc("fail_voice_dispatch", {
         p_night_id: nightId,
         p_parent_slot: parentSlot,
         p_attempt: attempt,
       });
+      if (error || data?.ok === false) {
+        throw new Error(error?.message ?? "fail_voice_dispatch failed");
+      }
     },
     async writeOutcome(input) {
       const patch = input.parentSlot === 1

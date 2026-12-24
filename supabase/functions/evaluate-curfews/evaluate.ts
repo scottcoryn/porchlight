@@ -253,9 +253,9 @@ export async function evaluateAndPersist(
   teenId: string,
   now: Date,
 ) {
-  const loaded = await loadSnapshot(admin, teenId, now);
+  let loaded = await loadSnapshot(admin, teenId, now);
   if (!loaded) return null;
-  const evaluation = evaluateNight(loaded.snapshot);
+  let evaluation = evaluateNight(loaded.snapshot);
   const nightId = await ensureNight(
     admin,
     teenId,
@@ -265,6 +265,11 @@ export async function evaluateAndPersist(
     loaded.nightId,
   );
   await admin.rpc("recover_stale_voice_dispatches", { p_night_id: nightId });
+  const recovered = await loadSnapshot(admin, teenId, now);
+  if (recovered) {
+    loaded = recovered;
+    evaluation = evaluateNight(loaded.snapshot);
+  }
 
   const routedPushIds = [loaded.route.parent1?.userId, loaded.route.parent2?.userId]
     .filter((id): id is string => Boolean(id));
@@ -385,13 +390,17 @@ export async function evaluateAndPersist(
           p_parent_slot: slot,
           p_attempt: 1,
         });
-        sid = await placeVoiceCall({
-          to: phone,
-          nightId,
-          parentSlot: slot,
-          attempt: 1,
-          machineDetection: true,
-        });
+        try {
+          sid = await placeVoiceCall({
+            to: phone,
+            nightId,
+            parentSlot: slot,
+            attempt: 1,
+            machineDetection: true,
+          });
+        } catch {
+          sid = null;
+        }
         if (sid) {
           await admin.rpc("bind_voice_call_sid", {
             p_night_id: nightId,

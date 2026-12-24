@@ -20,10 +20,17 @@ Deno.serve(async (req) => {
   const now = new Date();
   const results = [];
   for (const teen of teens ?? []) {
-    results.push({
-      teen_id: teen.user_id,
-      evaluation: await evaluateAndPersist(admin, teen.user_id, now),
-    });
+    try {
+      results.push({
+        teen_id: teen.user_id,
+        evaluation: await evaluateAndPersist(admin, teen.user_id, now),
+      });
+    } catch (error) {
+      results.push({
+        teen_id: teen.user_id,
+        evaluation: { error: String(error) },
+      });
+    }
   }
   let morning: { sent: number; skipped: number } | { error: string } = { sent: 0, skipped: 0 };
   try {

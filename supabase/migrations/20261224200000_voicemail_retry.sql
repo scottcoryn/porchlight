@@ -295,7 +295,12 @@ begin
            else voicemail_recorded_at
          end
    where id = v_attempt.id
-     and (call_sid is null or call_sid = v_sid);
+     and (call_sid is null or call_sid = v_sid)
+   returning * into v_attempt;
+
+  if v_attempt.id is null then
+    return jsonb_build_object('ok', false, 'reason', 'sid_mismatch');
+  end if;
 
   if public.voice_night_acknowledged(p_night_id) then
     update public.escalations
@@ -307,7 +312,8 @@ begin
   return jsonb_build_object(
     'ok', true,
     'attempt', v_attempt.attempt,
-    'voicemail', public.voice_call_is_voicemail(coalesce(v_attempt.answered_by, v_answer))
+    'answered_by', v_attempt.answered_by,
+    'voicemail', public.voice_call_is_voicemail(v_attempt.answered_by)
   );
 end;
 $$;
@@ -406,12 +412,17 @@ declare
   v_attempt public.voice_call_attempts%rowtype;
   v_next smallint;
   v_sid text := nullif(btrim(coalesce(p_call_sid, '')), '');
+  v_attempt_id uuid;
 begin
   if p_night_id is null or p_parent_slot not in (1, 2) or v_sid is null then
     return jsonb_build_object('retry', false, 'reason', 'invalid_claim');
   end if;
 
   perform pg_advisory_xact_lock(hashtextextended(p_night_id::text || ':' || p_parent_slot::text, 2));
+
+  -- Serialize retry claims with press-1 and in-app acknowledgement writes.
+  perform 1 from public.nights where id = p_night_id for update;
+  perform 1 from public.escalations where night_id = p_night_id for update;
 
   select * into v_attempt
     from public.voice_call_attempts
@@ -428,6 +439,24 @@ begin
 
   if v_attempt.terminal_at is null then
     return jsonb_build_object('retry', false, 'reason', 'call_still_active', 'attempt', v_attempt.attempt);
+  end if;
+
+  if v_attempt.answered_by is null and nullif(btrim(coalesce(p_answered_by, '')), '') is not null then
+    v_attempt_id := v_attempt.id;
+    update public.voice_call_attempts
+       set answered_by = nullif(btrim(p_answered_by), ''),
+           voicemail_recorded_at = case
+             when public.voice_call_is_voicemail(p_answered_by) then coalesce(voicemail_recorded_at, now())
+             else voicemail_recorded_at
+           end
+     where id = v_attempt_id
+       and answered_by is null
+     returning * into v_attempt;
+    if v_attempt.id is null then
+      select * into v_attempt
+        from public.voice_call_attempts
+       where id = v_attempt_id;
+    end if;
   end if;
 
   if public.voice_night_acknowledged(p_night_id) then
@@ -466,7 +495,9 @@ begin
                when p_parent_slot = 2 and parent2_call_outcome is null then 'failed'::public.call_outcome
                else parent2_call_outcome
              end
-       where night_id = p_night_id;
+       where night_id = p_night_id
+         and acknowledged_at is null
+         and not public.voice_night_acknowledged(p_night_id);
       return jsonb_build_object('retry', false, 'reason', 'dispatch_interrupted', 'attempt', v_attempt.attempt);
     end if;
 
