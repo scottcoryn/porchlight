@@ -189,10 +189,12 @@ Deno.test("duplicate and out-of-order callbacks do not place extra retries", asy
     }),
     config(runtime),
   );
-  assertEquals(statusFirst.status, 503);
+  assertEquals(statusFirst.status, 200);
+  assertEquals((await statusFirst.json()).deferred, true);
   assertEquals(runtime.placed.length, 0);
+  assertEquals(runtime.attempts[0]?.terminalStatus, "completed");
 
-  await handleTwilioVoice(
+  const voice = await handleTwilioVoice(
     await signedRequest({
       functionName: "twilio-voice",
       query: "night_id=night-1&parent_slot=1&attempt=1",
@@ -200,6 +202,10 @@ Deno.test("duplicate and out-of-order callbacks do not place extra retries", asy
     }),
     config(runtime),
   );
+  assertEquals(voice.status, 200);
+  assertStringIncludes(await voice.text(), "<Hangup/>");
+  assertEquals(runtime.placed.map((call) => call.attempt), [2]);
+
   await handleTwilioVoice(
     await signedRequest({
       functionName: "twilio-voice",
@@ -488,18 +494,147 @@ Deno.test("voicemail retry migration stays service-role only and scopes AMD to c
   assertStringIncludes(migration, "grant execute on function public.claim_voicemail_retry(uuid, smallint, text, text) to service_role;");
   assertStringIncludes(migration, "grant execute on function public.bind_voice_call_sid(uuid, smallint, smallint, text) to service_role;");
   assertStringIncludes(migration, "grant execute on function public.recover_stale_voice_dispatches(uuid) to service_role;");
+  assertStringIncludes(migration, "grant execute on function public.recover_voice_call_work(uuid) to service_role;");
+  assertStringIncludes(migration, "grant execute on function public.fail_voice_dispatch(uuid, smallint, smallint, uuid) to service_role;");
   assertEquals(migration.includes("to anon"), false);
   assertEquals(migration.includes("'fax'"), false);
   assertStringIncludes(placeCall, 'body.set("MachineDetection", "Enable")');
   assertStringIncludes(placeCall, "if (input.machineDetection)");
+  assertStringIncludes(placeCall, "twilioFunctionUrl");
   assertEquals(testCall.includes("machineDetection"), false);
   assertStringIncludes(evaluate, "machineDetection: true");
   assertStringIncludes(evaluate, "recover_stale_voice_dispatches");
+  assertStringIncludes(evaluate, "recover_voice_call_work");
   assertStringIncludes(evaluate, "begin_voice_attempt");
+  assertStringIncludes(evaluate, "claimed");
   assertStringIncludes(evaluate, "bind_voice_call_sid");
-  assertEquals(voiceHandler.includes("placeRetry"), false);
+  assertStringIncludes(voiceHandler, "recordedTerminal");
   assertStringIncludes(statusHandler, "placeRetry");
+  assertStringIncludes(statusHandler, "awaiting_classification");
+  assertEquals(statusHandler.includes("Waiting for answering-machine classification"), false);
   assertStringIncludes(voiceHandler, "authenticateTwilioRequest");
   assertStringIncludes(statusHandler, "authenticateTwilioRequest");
   assertStringIncludes(voiceHandler, "TWILIO_VOICE_WEBHOOK_BASE");
+});
+
+Deno.test("late REST failure cannot clear an active retry after the CallSid is bound", async () => {
+  const runtime = new MemoryVoiceRuntime();
+  runtime.recordInitialCall("night-1", "CA1");
+  await runtime.recordAnswer({
+    nightId: "night-1",
+    parentSlot: 1,
+    attempt: 1,
+    callSid: "CA1",
+    answeredBy: "machine_start",
+  });
+  await runtime.recordTerminal({
+    nightId: "night-1",
+    parentSlot: 1,
+    attempt: 1,
+    callSid: "CA1",
+    callStatus: "completed",
+  });
+  const claimed = await runtime.claimRetry({
+    nightId: "night-1",
+    parentSlot: 1,
+    callSid: "CA1",
+    answeredBy: "machine_start",
+  });
+  assertEquals(claimed.retry, true);
+  await runtime.bindSid({
+    nightId: "night-1",
+    parentSlot: 1,
+    attempt: 2,
+    callSid: "CA-retry-2",
+  });
+  await runtime.failDispatch("night-1", 1, 2, claimed.dispatchToken ?? null);
+  assertEquals(runtime.retryOpen, true);
+  assertEquals(runtime.attempts.find((row) => row.attempt === 2)?.callSid, "CA-retry-2");
+  assertEquals(runtime.outcomes.includes("failed"), false);
+
+  await runtime.failDispatch("night-1", 1, 2, "wrong-token");
+  assertEquals(runtime.retryOpen, true);
+});
+
+Deno.test("overlapping initial claims place only one first call", () => {
+  const runtime = new MemoryVoiceRuntime();
+  const first = runtime.begin("night-1", 1, 1);
+  const second = runtime.begin("night-1", 1, 1);
+  assertEquals(first.claimed, true);
+  assertEquals(second.claimed, false);
+  assertEquals(runtime.attempts.filter((row) => row.attempt === 1).length, 1);
+});
+
+Deno.test("acknowledgement and destination read errors fail closed before placing a retry", async () => {
+  const runtime = new MemoryVoiceRuntime();
+  runtime.recordInitialCall("night-1", "CA1");
+  await handleTwilioVoice(
+    await signedRequest({
+      functionName: "twilio-voice",
+      query: "night_id=night-1&parent_slot=1&attempt=1",
+      params: { CallSid: "CA1", AnsweredBy: "machine_start" },
+    }),
+    config(runtime),
+  );
+  runtime.readError = "escalations unavailable";
+  const status = await handleTwilioStatus(
+    await signedRequest({
+      functionName: "twilio-status",
+      query: "night_id=night-1&parent_slot=1&attempt=1",
+      params: { CallSid: "CA1", CallStatus: "completed" },
+    }),
+    config(runtime),
+  );
+  assertEquals(status.status, 503);
+  assertEquals(runtime.placed, []);
+});
+
+Deno.test("webhook URL normalization strips trailing slashes and preserves the query string", async () => {
+  const { twilioFunctionUrl, normalizeWebhookBase } = await import("../functions/_shared/webhook_url.ts");
+  assertEquals(normalizeWebhookBase("https://example.functions.supabase.co///"), "https://example.functions.supabase.co");
+  assertEquals(
+    twilioFunctionUrl("https://example.functions.supabase.co/", "twilio-voice", "night_id=night-1&parent_slot=1"),
+    "https://example.functions.supabase.co/twilio-voice?night_id=night-1&parent_slot=1",
+  );
+  assertEquals(
+    canonicalTwilioUrl({
+      webhookBase: "https://example.functions.supabase.co///",
+      functionName: "twilio-voice",
+      requestUrl: "http://edge-runtime.internal/twilio-voice?night_id=night-1&parent_slot=1&attempt=1",
+    }),
+    "https://example.functions.supabase.co/twilio-voice?night_id=night-1&parent_slot=1&attempt=1",
+  );
+  assertEquals(
+    publicVoiceActionUrl({
+      webhookBase: "https://example.functions.supabase.co/",
+      nightId: "night-1",
+      parentSlot: "1",
+    }).includes("//twilio-voice"),
+    false,
+  );
+
+  const trailing = "https://example.functions.supabase.co/";
+  const requestUrl = "http://edge-runtime.internal/twilio-voice?night_id=test&parent_slot=1";
+  const signedUrl = canonicalTwilioUrl({
+    webhookBase: trailing,
+    functionName: "twilio-voice",
+    requestUrl,
+  });
+  const params = { CallSid: "CA-test" };
+  const signature = await twilioSignature(AUTH, signedUrl, params);
+  const response = await handleTwilioVoice(
+    new Request(requestUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "X-Twilio-Signature": signature,
+      },
+      body: new URLSearchParams(params),
+    }),
+    { authToken: AUTH, webhookBase: trailing, runtime: new MemoryVoiceRuntime() },
+  );
+  assertEquals(response.status, 200);
+  const xml = await response.text();
+  assertStringIncludes(xml, "https://example.functions.supabase.co/twilio-voice?night_id=test&parent_slot=1");
+  assertEquals(xml.includes("//twilio-voice"), false);
 });

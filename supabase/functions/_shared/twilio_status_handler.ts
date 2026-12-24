@@ -69,13 +69,18 @@ export async function handleTwilioStatus(
     }
   }
   if (acknowledged) {
-    await runtime.writeOutcome({ nightId, parentSlot, outcome: "answered_acked" });
+    try {
+      await runtime.writeOutcome({ nightId, parentSlot, outcome: "answered_acked" });
+    } catch {
+      return jsonResponse({ error: "Unable to record acknowledgement outcome" }, 503);
+    }
     return jsonResponse({ ok: true, outcome: "answered_acked" });
   }
 
   const classified = terminal.answeredBy || answeredBy;
   if (callStatus === "completed" && !classified) {
-    return jsonResponse({ error: "Waiting for answering-machine classification" }, 503);
+    // Persist the terminal status and let the later voice callback or evaluate sweep recover.
+    return jsonResponse({ ok: true, deferred: true, reason: "awaiting_classification" });
   }
 
   if (isVoicemailAnswer(classified) || terminal.voicemail) {
@@ -92,28 +97,31 @@ export async function handleTwilioStatus(
       return jsonResponse({ ok: true, retry: false, reason: claim.reason });
     }
 
+    const nextAttempt = claim.attempt ?? attempt + 1;
+    const dispatchToken = claim.dispatchToken ?? null;
+
     try {
       if (await runtime.isAcknowledged(nightId)) {
-        await runtime.failDispatch(nightId, parentSlot, claim.attempt ?? attempt + 1);
+        await runtime.failDispatch(nightId, parentSlot, nextAttempt, dispatchToken);
         return jsonResponse({ ok: true, retry: false, reason: "acknowledged" });
       }
     } catch {
-      try {
-        await runtime.failDispatch(nightId, parentSlot, claim.attempt ?? attempt + 1);
-      } catch {
-        return jsonResponse({ error: "Unable to release retry dispatch" }, 503);
-      }
       return jsonResponse({ error: "Unable to read acknowledgement state" }, 503);
     }
 
+    let databasePhone: string | null;
+    try {
+      databasePhone = await runtime.resolvePhone(nightId, parentSlot);
+    } catch {
+      return jsonResponse({ error: "Unable to read retry destination" }, 503);
+    }
     const destination = trustedRetryDestination({
       webhookTo: String(form.get("To") ?? ""),
-      databasePhone: await runtime.resolvePhone(nightId, parentSlot),
+      databasePhone,
     });
-    const nextAttempt = claim.attempt ?? attempt + 1;
     if (!destination) {
       try {
-        await runtime.failDispatch(nightId, parentSlot, nextAttempt);
+        await runtime.failDispatch(nightId, parentSlot, nextAttempt, dispatchToken);
       } catch {
         return jsonResponse({ error: "Unable to release retry dispatch" }, 503);
       }
@@ -133,7 +141,7 @@ export async function handleTwilioStatus(
     }
     if (!sid) {
       try {
-        await runtime.failDispatch(nightId, parentSlot, nextAttempt);
+        await runtime.failDispatch(nightId, parentSlot, nextAttempt, dispatchToken);
       } catch {
         return jsonResponse({ error: "Unable to release retry dispatch" }, 503);
       }
@@ -153,6 +161,10 @@ export async function handleTwilioStatus(
   }
 
   const outcome = mapOutcome(callStatus, false);
-  await runtime.writeOutcome({ nightId, parentSlot, outcome });
+  try {
+    await runtime.writeOutcome({ nightId, parentSlot, outcome });
+  } catch {
+    return jsonResponse({ error: "Unable to record call outcome" }, 503);
+  }
   return jsonResponse({ ok: true, outcome });
 }

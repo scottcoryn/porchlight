@@ -1,4 +1,9 @@
-import type { VoiceCallRuntime, VoiceScript } from "../functions/_shared/voice_call_runtime.ts";
+import type {
+  AnswerRecord,
+  RetryClaimResult,
+  VoiceCallRuntime,
+  VoiceScript,
+} from "../functions/_shared/voice_call_runtime.ts";
 import { isVoicemailAnswer } from "../functions/_shared/voicemail.ts";
 
 type Attempt = {
@@ -11,6 +16,7 @@ type Attempt = {
   retryClaimed: boolean;
   dispatchStatus: "dispatching" | "placed" | "failed" | null;
   dispatchStartedAt: number | null;
+  dispatchToken: string | null;
 };
 
 export class MemoryVoiceRuntime implements VoiceCallRuntime {
@@ -24,23 +30,30 @@ export class MemoryVoiceRuntime implements VoiceCallRuntime {
   escalationAttempts = 0;
   retryOpen = false;
   now = Date.now();
+  readError: string | null = null;
+  private tokens = 0;
 
   begin(nightId: string, parentSlot: 1 | 2, attempt: number) {
-    if (!this.attempts.some((row) => row.nightId === nightId && row.parentSlot === parentSlot && row.attempt === attempt)) {
-      this.attempts.push({
-        nightId,
-        parentSlot,
-        attempt,
-        callSid: null,
-        answeredBy: null,
-        terminalStatus: null,
-        retryClaimed: false,
-        dispatchStatus: "dispatching",
-        dispatchStartedAt: this.now,
-      });
+    const existing = this.row(nightId, parentSlot, attempt);
+    if (existing) {
+      return { claimed: false, dispatchToken: existing.dispatchToken };
     }
+    const dispatchToken = `token-${++this.tokens}`;
+    this.attempts.push({
+      nightId,
+      parentSlot,
+      attempt,
+      callSid: null,
+      answeredBy: null,
+      terminalStatus: null,
+      retryClaimed: false,
+      dispatchStatus: "dispatching",
+      dispatchStartedAt: this.now,
+      dispatchToken,
+    });
     this.escalationAttempts = Math.max(this.escalationAttempts, attempt);
     if (attempt > 1) this.retryOpen = true;
+    return { claimed: true, dispatchToken };
   }
 
   bind(nightId: string, parentSlot: 1 | 2, attempt: number, callSid: string) {
@@ -72,10 +85,19 @@ export class MemoryVoiceRuntime implements VoiceCallRuntime {
     attempt: number;
     callSid: string;
     answeredBy: string;
-  }) {
+  }): Promise<AnswerRecord> {
+    if (this.readError) throw new Error(this.readError);
     const row = this.findOrAttach(input);
     if (!row.answeredBy) row.answeredBy = input.answeredBy || "unknown";
     if (this.acknowledged) this.retryOpen = false;
+    return {
+      ok: true,
+      attempt: row.attempt,
+      answeredBy: row.answeredBy,
+      voicemail: isVoicemailAnswer(row.answeredBy),
+      terminal: Boolean(row.terminalStatus),
+      callSid: row.callSid,
+    };
   }
 
   async acknowledge() {
@@ -84,6 +106,7 @@ export class MemoryVoiceRuntime implements VoiceCallRuntime {
   }
 
   async loadScript(): Promise<VoiceScript> {
+    if (this.readError) throw new Error(this.readError);
     return {
       teenName: "Maya",
       distanceLabel: "0.8 miles",
@@ -115,10 +138,11 @@ export class MemoryVoiceRuntime implements VoiceCallRuntime {
     parentSlot: 1 | 2;
     callSid: string;
     answeredBy: string;
-  }) {
+  }): Promise<RetryClaimResult> {
     const row = this.attempts.find((attempt) => attempt.callSid === input.callSid);
     if (!row) return { retry: false, reason: "unknown_call" };
     if (!row.terminalStatus) return { retry: false, reason: "call_still_active", attempt: row.attempt };
+    if (!row.answeredBy && input.answeredBy) row.answeredBy = input.answeredBy;
     if (this.acknowledged) {
       this.retryOpen = false;
       return { retry: false, reason: "acknowledged", attempt: row.attempt };
@@ -149,15 +173,22 @@ export class MemoryVoiceRuntime implements VoiceCallRuntime {
     row.retryClaimed = true;
     row.dispatchStatus = "dispatching";
     row.dispatchStartedAt = this.now;
-    this.begin(row.nightId, row.parentSlot, row.attempt + 1);
-    return { retry: true, reason: "voicemail", attempt: row.attempt + 1 };
+    const next = this.begin(row.nightId, row.parentSlot, row.attempt + 1);
+    return {
+      retry: true,
+      reason: "voicemail",
+      attempt: row.attempt + 1,
+      dispatchToken: next.dispatchToken,
+    };
   }
 
   async isAcknowledged() {
+    if (this.readError) throw new Error(this.readError);
     return this.acknowledged;
   }
 
   async resolvePhone() {
+    if (this.readError) throw new Error(this.readError);
     return this.databasePhone;
   }
 
@@ -172,9 +203,18 @@ export class MemoryVoiceRuntime implements VoiceCallRuntime {
     this.bind(input.nightId, input.parentSlot, input.attempt, input.callSid);
   }
 
-  async failDispatch(_nightId: string, _parentSlot: 1 | 2, attempt: number) {
-    const row = this.attempts.find((item) => item.attempt === attempt);
-    if (row && !row.callSid) row.dispatchStatus = "failed";
+  async failDispatch(
+    _nightId: string,
+    parentSlot: 1 | 2,
+    attempt: number,
+    dispatchToken: string | null,
+  ) {
+    const row = this.attempts.find((item) => item.parentSlot === parentSlot && item.attempt === attempt);
+    if (!row || !dispatchToken || row.dispatchToken !== dispatchToken) return;
+    if (row.callSid) return;
+    if (this.attempts.some((item) => item.parentSlot === parentSlot && item.attempt > attempt)) return;
+    if (this.escalationAttempts > attempt) return;
+    row.dispatchStatus = "failed";
     if (this.escalationAttempts <= attempt) {
       this.retryOpen = false;
       if (!this.acknowledged) this.outcomes.push("failed");
@@ -182,6 +222,7 @@ export class MemoryVoiceRuntime implements VoiceCallRuntime {
   }
 
   async writeOutcome(input: { outcome: string }) {
+    if (this.readError) throw new Error(this.readError);
     if (this.outcomes.length === 0) this.outcomes.push(input.outcome);
     this.retryOpen = false;
   }

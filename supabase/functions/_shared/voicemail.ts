@@ -1,3 +1,5 @@
+import { twilioFunctionUrl } from "./webhook_url.ts";
+
 export const MAX_VOICE_ATTEMPTS = 3;
 
 const VOICEMAIL_ANSWERS = new Set([
@@ -36,8 +38,11 @@ export function publicVoiceActionUrl(input: {
   nightId: string;
   parentSlot: string;
 }): string {
-  const base = input.webhookBase.replace(/\/$/, "");
-  return `${base}/twilio-voice?night_id=${encodeURIComponent(input.nightId)}&parent_slot=${encodeURIComponent(input.parentSlot)}`;
+  return twilioFunctionUrl(
+    input.webhookBase,
+    "twilio-voice",
+    `night_id=${encodeURIComponent(input.nightId)}&parent_slot=${encodeURIComponent(input.parentSlot)}`,
+  );
 }
 
 export type RetryClaim = {

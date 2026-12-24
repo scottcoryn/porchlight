@@ -1,3 +1,5 @@
+import { twilioFunctionUrl } from "./webhook_url.ts";
+
 const encoder = new TextEncoder();
 
 export function canonicalTwilioUrl(input: {
@@ -5,9 +7,11 @@ export function canonicalTwilioUrl(input: {
   functionName: string;
   requestUrl: string;
 }): string {
-  const base = input.webhookBase.replace(/\/$/, "");
-  const search = new URL(input.requestUrl).search;
-  return `${base}/${input.functionName}${search}`;
+  return twilioFunctionUrl(
+    input.webhookBase,
+    input.functionName,
+    new URL(input.requestUrl).search,
+  );
 }
 
 export async function twilioSignature(

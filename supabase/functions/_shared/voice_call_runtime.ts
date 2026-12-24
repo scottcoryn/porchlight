@@ -10,12 +10,28 @@ export type VoiceScript = {
   acknowledged: boolean;
 };
 
+export type AnswerRecord = {
+  ok: boolean;
+  attempt: number;
+  answeredBy: string | null;
+  voicemail: boolean;
+  terminal: boolean;
+  callSid: string | null;
+};
+
 export type TerminalRecord = {
   ok: boolean;
   attempt: number;
   answeredBy: string | null;
   voicemail: boolean;
   acknowledged: boolean;
+};
+
+export type RetryClaimResult = {
+  retry: boolean;
+  attempt?: number;
+  reason: string;
+  dispatchToken?: string | null;
 };
 
 export interface VoiceCallRuntime {
@@ -25,7 +41,7 @@ export interface VoiceCallRuntime {
     attempt: number;
     callSid: string;
     answeredBy: string;
-  }): Promise<void>;
+  }): Promise<AnswerRecord>;
   acknowledge(nightId: string): Promise<void>;
   loadScript(nightId: string): Promise<VoiceScript>;
   recordTerminal(input: {
@@ -40,7 +56,7 @@ export interface VoiceCallRuntime {
     parentSlot: 1 | 2;
     callSid: string;
     answeredBy: string;
-  }): Promise<{ retry: boolean; attempt?: number; reason: string }>;
+  }): Promise<RetryClaimResult>;
   isAcknowledged(nightId: string): Promise<boolean>;
   resolvePhone(nightId: string, parentSlot: 1 | 2): Promise<string | null>;
   placeRetry(input: {
@@ -55,12 +71,21 @@ export interface VoiceCallRuntime {
     attempt: number;
     callSid: string;
   }): Promise<void>;
-  failDispatch(nightId: string, parentSlot: 1 | 2, attempt: number): Promise<void>;
+  failDispatch(
+    nightId: string,
+    parentSlot: 1 | 2,
+    attempt: number,
+    dispatchToken: string | null,
+  ): Promise<void>;
   writeOutcome(input: {
     nightId: string;
     parentSlot: 1 | 2;
     outcome: string;
   }): Promise<void>;
+}
+
+function readError(error: { message?: string } | null, label: string): never {
+  throw new Error(error?.message ?? `${label} failed`);
 }
 
 export function supabaseVoiceRuntime(admin: SupabaseClient = serviceClient()): VoiceCallRuntime {
@@ -76,47 +101,62 @@ export function supabaseVoiceRuntime(admin: SupabaseClient = serviceClient()): V
       if (error || data?.ok === false) {
         throw new Error(error?.message ?? String(data?.reason ?? "record_voice_answer failed"));
       }
+      return {
+        ok: true,
+        attempt: Number(data?.attempt ?? input.attempt),
+        answeredBy: data?.answered_by ?? null,
+        voicemail: Boolean(data?.voicemail),
+        terminal: Boolean(data?.terminal),
+        callSid: data?.call_sid ?? input.callSid,
+      };
     },
     async acknowledge(nightId) {
       const now = new Date().toISOString();
-      await admin.from("escalations").upsert({
+      const escalation = await admin.from("escalations").upsert({
         night_id: nightId,
         acknowledged_at: now,
         parent1_retry_open: false,
         parent2_retry_open: false,
       });
-      await admin.from("nights").update({ status: "acknowledged" }).eq("id", nightId);
+      if (escalation.error) readError(escalation.error, "acknowledgement write");
+      const night = await admin.from("nights").update({ status: "acknowledged" }).eq("id", nightId);
+      if (night.error) readError(night.error, "acknowledgement write");
     },
     async loadScript(nightId) {
-      const { data: night } = await admin.from("nights").select("*").eq("id", nightId).maybeSingle();
-      const { data: escalation } = night
+      const night = await admin.from("nights").select("*").eq("id", nightId).maybeSingle();
+      if (night.error) readError(night.error, "night lookup");
+      const escalation = night.data
         ? await admin.from("escalations").select("acknowledged_at").eq("night_id", nightId).maybeSingle()
-        : { data: null };
-      const acknowledged = night?.status === "acknowledged" || Boolean(escalation?.acknowledged_at);
-      const { data: teen } = night
-        ? await admin.from("profiles").select("display_name").eq("id", night.teen_id).maybeSingle()
-        : { data: null };
-      const { data: family } = night
-        ? await admin.from("families").select("home_lat, home_lng").eq("id", night.family_id).maybeSingle()
-        : { data: null };
-      const { data: heartbeat } = night
-        ? await admin.from("heartbeats").select("*").eq("teen_id", night.teen_id).order("recorded_at", { ascending: false }).limit(1).maybeSingle()
-        : { data: null };
+        : { data: null, error: null };
+      if (escalation.error) readError(escalation.error, "acknowledgement lookup");
+      const acknowledged = night.data?.status === "acknowledged" || Boolean(escalation.data?.acknowledged_at);
+      const teen = night.data
+        ? await admin.from("profiles").select("display_name").eq("id", night.data.teen_id).maybeSingle()
+        : { data: null, error: null };
+      if (teen.error) readError(teen.error, "teen lookup");
+      const family = night.data
+        ? await admin.from("families").select("home_lat, home_lng").eq("id", night.data.family_id).maybeSingle()
+        : { data: null, error: null };
+      if (family.error) readError(family.error, "family lookup");
+      const heartbeat = night.data
+        ? await admin.from("heartbeats").select("*").eq("teen_id", night.data.teen_id).order("recorded_at", { ascending: false }).limit(1).maybeSingle()
+        : { data: null, error: null };
+      if (heartbeat.error) readError(heartbeat.error, "heartbeat lookup");
 
       let distanceLabel = "an unknown distance";
-      if (heartbeat?.lat != null && family?.home_lat != null) {
+      if (heartbeat.data?.lat != null && family.data?.home_lat != null) {
         const { haversineMeters } = await import("./geo.ts");
         const meters = haversineMeters(
-          { lat: heartbeat.lat, lng: heartbeat.lng },
-          { lat: family.home_lat, lng: family.home_lng },
+          { lat: heartbeat.data.lat, lng: heartbeat.data.lng },
+          { lat: family.data.home_lat, lng: family.data.home_lng },
         );
         distanceLabel = `${(meters / 1609.344).toFixed(1)} miles`;
       }
-      const lastSeenLabel = heartbeat?.recorded_at
-        ? `as of ${new Date(heartbeat.recorded_at).toLocaleTimeString("en-US")}`
+      const lastSeenLabel = heartbeat.data?.recorded_at
+        ? `as of ${new Date(heartbeat.data.recorded_at).toLocaleTimeString("en-US")}`
         : "with no recent location";
       return {
-        teenName: teen?.display_name ?? "Your teen",
+        teenName: teen.data?.display_name ?? "Your teen",
         distanceLabel,
         lastSeenLabel,
         acknowledged,
@@ -159,6 +199,7 @@ export function supabaseVoiceRuntime(admin: SupabaseClient = serviceClient()): V
         retry: Boolean(data?.retry),
         attempt: data?.attempt ? Number(data.attempt) : undefined,
         reason: String(data?.reason ?? "unknown"),
+        dispatchToken: data?.dispatch_token ? String(data.dispatch_token) : null,
       };
     },
     async isAcknowledged(nightId) {
@@ -186,11 +227,12 @@ export function supabaseVoiceRuntime(admin: SupabaseClient = serviceClient()): V
         throw new Error(error?.message ?? String(data?.reason ?? "bind_voice_call_sid failed"));
       }
     },
-    async failDispatch(nightId, parentSlot, attempt) {
+    async failDispatch(nightId, parentSlot, attempt, dispatchToken) {
       const { data, error } = await admin.rpc("fail_voice_dispatch", {
         p_night_id: nightId,
         p_parent_slot: parentSlot,
         p_attempt: attempt,
+        p_dispatch_token: dispatchToken,
       });
       if (error || data?.ok === false) {
         throw new Error(error?.message ?? "fail_voice_dispatch failed");
@@ -200,11 +242,15 @@ export function supabaseVoiceRuntime(admin: SupabaseClient = serviceClient()): V
       const patch = input.parentSlot === 1
         ? { parent1_call_outcome: input.outcome, parent1_retry_open: false }
         : { parent2_call_outcome: input.outcome, parent2_retry_open: false };
-      const { data: escalation } = await admin.from("escalations").select("*").eq("night_id", input.nightId).maybeSingle();
-      const current = input.parentSlot === 1 ? escalation?.parent1_call_outcome : escalation?.parent2_call_outcome;
+      const escalation = await admin.from("escalations").select("*").eq("night_id", input.nightId).maybeSingle();
+      if (escalation.error) readError(escalation.error, "outcome lookup");
+      const current = input.parentSlot === 1
+        ? escalation.data?.parent1_call_outcome
+        : escalation.data?.parent2_call_outcome;
       if (current) return;
-      if (escalation?.acknowledged_at && input.outcome !== "answered_acked") return;
-      await admin.from("escalations").upsert({ night_id: input.nightId, ...patch });
+      if (escalation.data?.acknowledged_at && input.outcome !== "answered_acked") return;
+      const written = await admin.from("escalations").upsert({ night_id: input.nightId, ...patch });
+      if (written.error) readError(written.error, "outcome write");
     },
   };
 }

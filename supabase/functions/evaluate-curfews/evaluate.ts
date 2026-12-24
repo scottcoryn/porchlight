@@ -14,7 +14,18 @@ import {
 } from "../_shared/routing.ts";
 import { nightDateFor } from "../_shared/time.ts";
 import { placeVoiceCall } from "../_shared/twilio.ts";
+import { resolveWakeCallPhone } from "../_shared/wake_destination.ts";
 import type { NightStatus, ParentCallOutcome, TeenNightSnapshot } from "../_shared/types.ts";
+
+function requireRead<T>(
+  result: { data: T; error: { message?: string } | null },
+  label: string,
+): T {
+  if (result.error) {
+    throw new Error(result.error.message ?? `${label} failed`);
+  }
+  return result.data;
+}
 
 function clock(value: string): string {
   return value.slice(0, 5);
@@ -44,43 +55,67 @@ export async function loadSnapshot(
   destinationLabel: string;
   route: ReturnType<typeof resolveCaregiverRoute>;
 } | null> {
-  const { data: teen } = await admin.from("teens").select("*").eq("user_id", teenId).maybeSingle();
+  const teen = requireRead(
+    await admin.from("teens").select("*").eq("user_id", teenId).maybeSingle(),
+    "teen lookup",
+  );
   if (!teen) return null;
-  const { data: family } = await admin.from("families").select("*").eq("id", teen.family_id).single();
+  const family = requireRead(
+    await admin.from("families").select("*").eq("id", teen.family_id).single(),
+    "family lookup",
+  );
   if (!family?.home_lat || !family?.home_lng) return null;
-  const { data: profile } = await admin.from("profiles").select("display_name").eq("id", teenId).maybeSingle();
+  const profile = requireRead(
+    await admin.from("profiles").select("display_name").eq("id", teenId).maybeSingle(),
+    "profile lookup",
+  );
 
   const nightDate = nightDateFor(now, family.timezone);
-  const { data: override } = await admin
-    .from("curfew_overrides")
-    .select("night_date, curfew_time")
-    .eq("teen_id", teenId)
-    .eq("night_date", nightDate)
-    .maybeSingle();
+  const override = requireRead(
+    await admin
+      .from("curfew_overrides")
+      .select("night_date, curfew_time")
+      .eq("teen_id", teenId)
+      .eq("night_date", nightDate)
+      .maybeSingle(),
+    "curfew override lookup",
+  );
 
-  let { data: night } = await admin
-    .from("nights")
-    .select("*")
-    .eq("teen_id", teenId)
-    .eq("night_date", nightDate)
-    .maybeSingle();
+  let night = requireRead(
+    await admin
+      .from("nights")
+      .select("*")
+      .eq("teen_id", teenId)
+      .eq("night_date", nightDate)
+      .maybeSingle(),
+    "night lookup",
+  );
 
-  const { data: heartbeat } = await admin
-    .from("heartbeats")
-    .select("*")
-    .eq("teen_id", teenId)
-    .order("recorded_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  const heartbeat = requireRead(
+    await admin
+      .from("heartbeats")
+      .select("*")
+      .eq("teen_id", teenId)
+      .order("recorded_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    "heartbeat lookup",
+  );
 
-  const { data: escalation } = night
-    ? await admin.from("escalations").select("*").eq("night_id", night.id).maybeSingle()
-    : { data: null };
+  const escalation = night
+    ? requireRead(
+      await admin.from("escalations").select("*").eq("night_id", night.id).maybeSingle(),
+      "escalation lookup",
+    )
+    : null;
 
-  const { data: homeRows } = await admin
-    .from("home_locations")
-    .select("*")
-    .eq("family_id", family.id);
+  const homeRows = requireRead(
+    await admin
+      .from("home_locations")
+      .select("*")
+      .eq("family_id", family.id),
+    "home lookup",
+  );
   const homes = (homeRows ?? []).map((row) => mapHome(row as Record<string, unknown>));
   const primaryHome = homes.find((home) => home.isPrimary) ?? {
     id: family.id,
@@ -111,10 +146,13 @@ export async function loadSnapshot(
     primaryHome,
   });
 
-  const { data: caregiverRows } = await admin
-    .from("caregivers")
-    .select("*")
-    .eq("family_id", family.id);
+  const caregiverRows = requireRead(
+    await admin
+      .from("caregivers")
+      .select("*")
+      .eq("family_id", family.id),
+    "caregiver lookup",
+  );
   const caregivers: CaregiverRecord[] = (caregiverRows ?? []).map((row) => ({
     id: row.id,
     userId: row.user_id ?? null,
@@ -123,10 +161,13 @@ export async function loadSnapshot(
     phoneE164: row.phone_e164 ?? null,
     alertEnabled: row.alert_enabled !== false,
   }));
-  const { data: routeRows } = await admin
-    .from("teen_caregiver_routes")
-    .select("*")
-    .eq("teen_id", teenId);
+  const routeRows = requireRead(
+    await admin
+      .from("teen_caregiver_routes")
+      .select("*")
+      .eq("teen_id", teenId),
+    "route lookup",
+  );
   const routes: CaregiverRouteRecord[] = (routeRows ?? []).map((row) => ({
     teenId: row.teen_id,
     homeLocationId: row.home_location_id ?? null,
@@ -239,13 +280,79 @@ async function ensureNight(
   nightId: string | null,
 ): Promise<string> {
   if (nightId) return nightId;
-  const { data } = await admin.from("nights").insert({
+  const inserted = await admin.from("nights").insert({
     teen_id: teenId,
     family_id: familyId,
     night_date: nightDate,
     effective_curfew_at: curfewAt.toISOString(),
   }).select("id").single();
-  return data!.id;
+  if (inserted.error || !inserted.data?.id) {
+    throw new Error(inserted.error?.message ?? "night insert failed");
+  }
+  return inserted.data.id;
+}
+
+async function placeRecoveredRetries(
+  admin: SupabaseClient,
+  nightId: string,
+  retries: Array<{
+    parent_slot?: number;
+    attempt?: number;
+    dispatch_token?: string | null;
+  }>,
+) {
+  for (const retry of retries) {
+    const slot = retry.parent_slot === 2 ? 2 : 1;
+    const attempt = Number(retry.attempt ?? 0);
+    const token = retry.dispatch_token ? String(retry.dispatch_token) : null;
+    if (attempt < 2 || attempt > 3) continue;
+    let phone: string | null = null;
+    try {
+      phone = await resolveWakeCallPhone(admin, nightId, slot);
+    } catch (error) {
+      console.error("recovered retry destination lookup failed", error);
+      continue;
+    }
+    if (!phone) {
+      await admin.rpc("fail_voice_dispatch", {
+        p_night_id: nightId,
+        p_parent_slot: slot,
+        p_attempt: attempt,
+        p_dispatch_token: token,
+      });
+      continue;
+    }
+    let sid: string | null = null;
+    try {
+      sid = await placeVoiceCall({
+        to: phone,
+        nightId,
+        parentSlot: slot,
+        attempt,
+        machineDetection: true,
+      });
+    } catch {
+      sid = null;
+    }
+    if (!sid) {
+      await admin.rpc("fail_voice_dispatch", {
+        p_night_id: nightId,
+        p_parent_slot: slot,
+        p_attempt: attempt,
+        p_dispatch_token: token,
+      });
+      continue;
+    }
+    const bound = await admin.rpc("bind_voice_call_sid", {
+      p_night_id: nightId,
+      p_parent_slot: slot,
+      p_attempt: attempt,
+      p_call_sid: sid,
+    });
+    if (bound.error || bound.data?.ok === false) {
+      console.error("recovered retry CallSid bind failed", bound.error ?? bound.data);
+    }
+  }
 }
 
 export async function evaluateAndPersist(
@@ -264,7 +371,16 @@ export async function evaluateAndPersist(
     evaluation.effectiveCurfewAt,
     loaded.nightId,
   );
-  await admin.rpc("recover_stale_voice_dispatches", { p_night_id: nightId });
+  const stale = await admin.rpc("recover_stale_voice_dispatches", { p_night_id: nightId });
+  if (stale.error) {
+    throw new Error(stale.error.message ?? "stale voice dispatch recovery failed");
+  }
+  const work = await admin.rpc("recover_voice_call_work", { p_night_id: nightId });
+  if (work.error) {
+    throw new Error(work.error.message ?? "voice call recovery failed");
+  }
+  const recoveredRetries = Array.isArray(work.data?.retries) ? work.data.retries : [];
+  await placeRecoveredRetries(admin, nightId, recoveredRetries);
   const recovered = await loadSnapshot(admin, teenId, now);
   if (recovered) {
     loaded = recovered;
@@ -311,7 +427,10 @@ export async function evaluateAndPersist(
         status: evaluation.nextStatus,
         quiet_arrival: true,
       }).eq("id", nightId);
-      const { data: teen } = await admin.from("teens").select("on_time_streak").eq("user_id", teenId).single();
+      const teen = requireRead(
+        await admin.from("teens").select("on_time_streak").eq("user_id", teenId).single(),
+        "streak lookup",
+      );
       await admin.from("teens").update({
         on_time_streak: (teen?.on_time_streak ?? 0) + 1,
       }).eq("user_id", teenId);
@@ -373,11 +492,14 @@ export async function evaluateAndPersist(
     if (action.type === "call_parent1" || action.type === "call_parent2") {
       const slot = action.type === "call_parent1" ? 1 : 2;
       if (slot === 2) {
-        const { data: escalation } = await admin
-          .from("escalations")
-          .select("parent1_retry_open, acknowledged_at")
-          .eq("night_id", nightId)
-          .maybeSingle();
+        const escalation = requireRead(
+          await admin
+            .from("escalations")
+            .select("parent1_retry_open, acknowledged_at")
+            .eq("night_id", nightId)
+            .maybeSingle(),
+          "parent 2 escalation lookup",
+        );
         if (escalation?.parent1_retry_open || escalation?.acknowledged_at) continue;
       }
       const caregiver = slot === 1 ? loaded.route.parent1 : loaded.route.parent2;
@@ -385,29 +507,46 @@ export async function evaluateAndPersist(
       const phone = caregiver?.phoneE164 ?? parent?.phone_e164 ?? null;
       let sid: string | null = null;
       if (phone) {
-        await admin.rpc("begin_voice_attempt", {
+        const begun = await admin.rpc("begin_voice_attempt", {
           p_night_id: nightId,
           p_parent_slot: slot,
           p_attempt: 1,
         });
-        try {
-          sid = await placeVoiceCall({
-            to: phone,
-            nightId,
-            parentSlot: slot,
-            attempt: 1,
-            machineDetection: true,
-          });
-        } catch {
-          sid = null;
+        if (begun.error) {
+          throw new Error(begun.error.message ?? "begin_voice_attempt failed");
         }
-        if (sid) {
-          await admin.rpc("bind_voice_call_sid", {
-            p_night_id: nightId,
-            p_parent_slot: slot,
-            p_attempt: 1,
-            p_call_sid: sid,
-          });
+        const claimed = Boolean(begun.data?.claimed);
+        const dispatchToken = begun.data?.dispatch_token ? String(begun.data.dispatch_token) : null;
+        if (claimed) {
+          try {
+            sid = await placeVoiceCall({
+              to: phone,
+              nightId,
+              parentSlot: slot,
+              attempt: 1,
+              machineDetection: true,
+            });
+          } catch {
+            sid = null;
+          }
+          if (sid) {
+            const bound = await admin.rpc("bind_voice_call_sid", {
+              p_night_id: nightId,
+              p_parent_slot: slot,
+              p_attempt: 1,
+              p_call_sid: sid,
+            });
+            if (bound.error || bound.data?.ok === false) {
+              console.error("initial CallSid bind failed", bound.error ?? bound.data);
+            }
+          } else {
+            await admin.rpc("fail_voice_dispatch", {
+              p_night_id: nightId,
+              p_parent_slot: slot,
+              p_attempt: 1,
+              p_dispatch_token: dispatchToken,
+            });
+          }
         }
       }
       const patch = slot === 1

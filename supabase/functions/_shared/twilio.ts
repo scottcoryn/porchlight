@@ -1,3 +1,5 @@
+import { twilioFunctionUrl } from "./webhook_url.ts";
+
 export async function placeVoiceCall(input: {
   to: string;
   nightId: string;
@@ -15,10 +17,10 @@ export async function placeVoiceCall(input: {
   }
 
   const attempt = input.attempt ?? 1;
-  const voiceUrl =
-    `${base}/twilio-voice?night_id=${encodeURIComponent(input.nightId)}&parent_slot=${input.parentSlot}&attempt=${attempt}`;
-  const statusUrl =
-    `${base}/twilio-status?night_id=${encodeURIComponent(input.nightId)}&parent_slot=${input.parentSlot}&attempt=${attempt}`;
+  const query =
+    `night_id=${encodeURIComponent(input.nightId)}&parent_slot=${input.parentSlot}&attempt=${attempt}`;
+  const voiceUrl = twilioFunctionUrl(base, "twilio-voice", query);
+  const statusUrl = twilioFunctionUrl(base, "twilio-status", query);
 
   const body = new URLSearchParams({
     To: input.to,

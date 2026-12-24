@@ -16,7 +16,11 @@ Deno.serve(async (req) => {
   if (!authorized) return jsonResponse({ error: "Unauthorized" }, 401);
 
   const admin = serviceClient();
-  const { data: teens } = await admin.from("teens").select("user_id");
+  const teensResult = await admin.from("teens").select("user_id");
+  if (teensResult.error) {
+    return jsonResponse({ error: "Unable to read teens" }, 500);
+  }
+  const teens = teensResult.data;
   const now = new Date();
   const results = [];
   for (const teen of teens ?? []) {

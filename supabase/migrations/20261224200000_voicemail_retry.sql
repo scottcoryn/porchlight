@@ -22,6 +22,7 @@ create table if not exists public.voice_call_attempts (
   retry_claimed_at timestamptz,
   dispatch_status text check (dispatch_status in ('dispatching', 'placed', 'failed')),
   dispatch_started_at timestamptz,
+  dispatch_token uuid,
   created_at timestamptz not null default now(),
   unique (night_id, parent_slot, attempt)
 );
@@ -31,7 +32,8 @@ alter table public.voice_call_attempts
   add column if not exists terminal_status text,
   add column if not exists terminal_at timestamptz,
   add column if not exists dispatch_status text,
-  add column if not exists dispatch_started_at timestamptz;
+  add column if not exists dispatch_started_at timestamptz,
+  add column if not exists dispatch_token uuid;
 
 alter table public.voice_call_attempts enable row level security;
 
@@ -75,16 +77,34 @@ language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+  v_attempt public.voice_call_attempts%rowtype;
+  v_token uuid;
+  v_claimed boolean := false;
 begin
   if p_night_id is null or p_parent_slot not in (1, 2) or p_attempt not between 1 and 3 then
-    return jsonb_build_object('ok', false, 'reason', 'invalid_attempt');
+    return jsonb_build_object('ok', false, 'claimed', false, 'reason', 'invalid_attempt');
   end if;
 
   perform pg_advisory_xact_lock(hashtextextended(p_night_id::text || ':' || p_parent_slot::text, 2));
 
-  insert into public.voice_call_attempts (night_id, parent_slot, attempt, dispatch_status, dispatch_started_at)
-  values (p_night_id, p_parent_slot, p_attempt, 'dispatching', now())
-  on conflict (night_id, parent_slot, attempt) do nothing;
+  select * into v_attempt
+    from public.voice_call_attempts
+   where night_id = p_night_id
+     and parent_slot = p_parent_slot
+     and attempt = p_attempt
+   for update;
+
+  if not found then
+    v_token := gen_random_uuid();
+    insert into public.voice_call_attempts (
+      night_id, parent_slot, attempt, dispatch_status, dispatch_started_at, dispatch_token
+    )
+    values (p_night_id, p_parent_slot, p_attempt, 'dispatching', now(), v_token);
+    v_claimed := true;
+  else
+    v_token := v_attempt.dispatch_token;
+  end if;
 
   update public.escalations
      set parent1_call_attempts = case
@@ -105,7 +125,12 @@ begin
          end
    where night_id = p_night_id;
 
-  return jsonb_build_object('ok', true, 'attempt', p_attempt);
+  return jsonb_build_object(
+    'ok', true,
+    'claimed', v_claimed,
+    'attempt', p_attempt,
+    'dispatch_token', v_token
+  );
 end;
 $$;
 
@@ -313,7 +338,10 @@ begin
     'ok', true,
     'attempt', v_attempt.attempt,
     'answered_by', v_attempt.answered_by,
-    'voicemail', public.voice_call_is_voicemail(v_attempt.answered_by)
+    'voicemail', public.voice_call_is_voicemail(v_attempt.answered_by),
+    'terminal', v_attempt.terminal_at is not null,
+    'terminal_status', v_attempt.terminal_status,
+    'call_sid', v_attempt.call_sid
   );
 end;
 $$;
@@ -413,6 +441,7 @@ declare
   v_next smallint;
   v_sid text := nullif(btrim(coalesce(p_call_sid, '')), '');
   v_attempt_id uuid;
+  v_token uuid;
 begin
   if p_night_id is null or p_parent_slot not in (1, 2) or v_sid is null then
     return jsonb_build_object('retry', false, 'reason', 'invalid_claim');
@@ -537,10 +566,19 @@ begin
   end if;
 
   v_next := v_attempt.attempt + 1;
+  v_token := gen_random_uuid();
 
-  insert into public.voice_call_attempts (night_id, parent_slot, attempt, dispatch_status, dispatch_started_at)
-  values (p_night_id, p_parent_slot, v_next, 'dispatching', now())
+  insert into public.voice_call_attempts (
+    night_id, parent_slot, attempt, dispatch_status, dispatch_started_at, dispatch_token
+  )
+  values (p_night_id, p_parent_slot, v_next, 'dispatching', now(), v_token)
   on conflict (night_id, parent_slot, attempt) do nothing;
+
+  select dispatch_token into v_token
+    from public.voice_call_attempts
+   where night_id = p_night_id
+     and parent_slot = p_parent_slot
+     and attempt = v_next;
 
   update public.escalations
      set parent1_call_attempts = case when p_parent_slot = 1 then greatest(parent1_call_attempts, v_next) else parent1_call_attempts end,
@@ -549,37 +587,88 @@ begin
          parent2_retry_open = case when p_parent_slot = 2 then true else parent2_retry_open end
    where night_id = p_night_id;
 
-  return jsonb_build_object('retry', true, 'attempt', v_next, 'reason', 'voicemail');
+  return jsonb_build_object(
+    'retry', true,
+    'attempt', v_next,
+    'reason', 'voicemail',
+    'dispatch_token', v_token,
+    'call_sid', v_attempt.call_sid,
+    'answered_by', v_attempt.answered_by
+  );
 end;
 $$;
+
+drop function if exists public.fail_voice_dispatch(uuid, smallint, smallint);
 
 create or replace function public.fail_voice_dispatch(
   p_night_id uuid,
   p_parent_slot smallint,
-  p_attempt smallint
+  p_attempt smallint,
+  p_dispatch_token uuid
 )
 returns jsonb
 language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+  v_attempt public.voice_call_attempts%rowtype;
+  v_latest smallint;
 begin
-  if p_night_id is null or p_parent_slot not in (1, 2) then
-    return jsonb_build_object('ok', false);
+  if p_night_id is null or p_parent_slot not in (1, 2) or p_attempt not between 1 and 3 or p_dispatch_token is null then
+    return jsonb_build_object('ok', false, 'applied', false, 'reason', 'invalid_fail');
   end if;
 
   perform pg_advisory_xact_lock(hashtextextended(p_night_id::text || ':' || p_parent_slot::text, 2));
 
-  update public.voice_call_attempts
-     set dispatch_status = 'failed'
+  select * into v_attempt
+    from public.voice_call_attempts
    where night_id = p_night_id
      and parent_slot = p_parent_slot
      and attempt = p_attempt
+   for update;
+
+  if not found then
+    return jsonb_build_object('ok', true, 'applied', false, 'reason', 'unknown_attempt');
+  end if;
+
+  if v_attempt.dispatch_token is distinct from p_dispatch_token then
+    return jsonb_build_object('ok', true, 'applied', false, 'reason', 'token_mismatch');
+  end if;
+
+  -- A late REST failure must not touch an attempt that webhooks already bound.
+  if v_attempt.call_sid is not null then
+    return jsonb_build_object('ok', true, 'applied', false, 'reason', 'sid_bound');
+  end if;
+
+  select max(attempt) into v_latest
+    from public.voice_call_attempts
+   where night_id = p_night_id
+     and parent_slot = p_parent_slot;
+
+  if v_latest > p_attempt then
+    return jsonb_build_object('ok', true, 'applied', false, 'reason', 'newer_attempt');
+  end if;
+
+  if exists (
+    select 1 from public.escalations
+     where night_id = p_night_id
+       and (
+         (p_parent_slot = 1 and parent1_call_attempts > p_attempt)
+         or (p_parent_slot = 2 and parent2_call_attempts > p_attempt)
+       )
+  ) then
+    return jsonb_build_object('ok', true, 'applied', false, 'reason', 'newer_attempt');
+  end if;
+
+  update public.voice_call_attempts
+     set dispatch_status = 'failed'
+   where id = v_attempt.id
      and call_sid is null
+     and dispatch_token = p_dispatch_token
      and dispatch_status is distinct from 'placed';
 
   -- A failed retry must not stay open, or Parent 2 never escalates.
-  -- Do not clear a newer in-flight attempt.
   update public.escalations
      set parent1_retry_open = case
            when p_parent_slot = 1 and parent1_call_attempts <= p_attempt then false
@@ -600,9 +689,10 @@ begin
            else parent2_call_outcome
          end
    where night_id = p_night_id
-     and acknowledged_at is null;
+     and acknowledged_at is null
+     and not public.voice_night_acknowledged(p_night_id);
 
-  return jsonb_build_object('ok', true);
+  return jsonb_build_object('ok', true, 'applied', true);
 end;
 $$;
 
@@ -659,12 +749,171 @@ begin
                else parent2_call_outcome
              end
        where night_id = p_night_id
-         and acknowledged_at is null;
+         and acknowledged_at is null
+         and not public.voice_night_acknowledged(p_night_id);
       v_recovered := true;
     end if;
   end loop;
 
   return jsonb_build_object('ok', true, 'recovered', v_recovered);
+end;
+$$;
+
+create or replace function public.recover_voice_call_work(p_night_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_slot smallint;
+  v_attempt public.voice_call_attempts%rowtype;
+  v_claim jsonb;
+  v_retries jsonb := '[]'::jsonb;
+  v_recovered boolean := false;
+  v_started timestamptz;
+begin
+  if p_night_id is null then
+    return jsonb_build_object('ok', false, 'recovered', false, 'retries', '[]'::jsonb);
+  end if;
+
+  perform 1 from public.nights where id = p_night_id for update;
+  perform 1 from public.escalations where night_id = p_night_id for update;
+
+  if public.voice_night_acknowledged(p_night_id) then
+    update public.escalations
+       set parent1_retry_open = false,
+           parent2_retry_open = false
+     where night_id = p_night_id;
+    return jsonb_build_object('ok', true, 'recovered', false, 'retries', '[]'::jsonb, 'reason', 'acknowledged');
+  end if;
+
+  foreach v_slot in array array[1, 2]::smallint[]
+  loop
+    perform pg_advisory_xact_lock(hashtextextended(p_night_id::text || ':' || v_slot::text, 2));
+
+    select * into v_attempt
+      from public.voice_call_attempts
+     where night_id = p_night_id
+       and parent_slot = v_slot
+     order by attempt desc
+     limit 1
+     for update;
+
+    if v_attempt.id is null then
+      continue;
+    end if;
+
+    v_started := coalesce(v_attempt.voicemail_recorded_at, v_attempt.dispatch_started_at, v_attempt.created_at);
+
+    -- Missing terminal callback: after a bounded timeout, confirm the call ended
+    -- so a pending voicemail retry can proceed without a Twilio replay.
+    if v_attempt.call_sid is not null
+       and v_attempt.terminal_at is null
+       and v_started < now() - interval '90 seconds' then
+      update public.voice_call_attempts
+         set terminal_status = coalesce(terminal_status, 'callback_timeout'),
+             terminal_at = now()
+       where id = v_attempt.id
+         and terminal_at is null
+       returning * into v_attempt;
+      v_recovered := true;
+    end if;
+
+    -- Voicemail already recorded and the call is terminal, but no retry was claimed.
+    if v_attempt.terminal_at is not null
+       and v_attempt.retry_claimed_at is null
+       and public.voice_call_is_voicemail(v_attempt.answered_by)
+       and v_attempt.call_sid is not null then
+      v_claim := public.claim_voicemail_retry(
+        p_night_id,
+        v_slot,
+        v_attempt.call_sid,
+        v_attempt.answered_by
+      );
+      if coalesce((v_claim ->> 'retry')::boolean, false) then
+        v_retries := v_retries || jsonb_build_array(jsonb_build_object(
+          'parent_slot', v_slot,
+          'attempt', (v_claim ->> 'attempt')::smallint,
+          'call_sid', v_attempt.call_sid,
+          'answered_by', v_attempt.answered_by,
+          'dispatch_token', v_claim ->> 'dispatch_token'
+        ));
+        v_recovered := true;
+      elsif (v_claim ->> 'reason') in ('attempt_cap', 'acknowledged') then
+        v_recovered := true;
+      end if;
+    end if;
+
+    -- Timed-out call with no voicemail classification: unblock Parent 2.
+    if v_attempt.terminal_status = 'callback_timeout'
+       and not public.voice_call_is_voicemail(v_attempt.answered_by)
+       and v_attempt.retry_claimed_at is null then
+      update public.escalations
+         set parent1_retry_open = case when v_slot = 1 then false else parent1_retry_open end,
+             parent2_retry_open = case when v_slot = 2 then false else parent2_retry_open end,
+             parent1_call_outcome = case
+               when v_slot = 1 and parent1_call_outcome is null then 'failed'::public.call_outcome
+               else parent1_call_outcome
+             end,
+             parent2_call_outcome = case
+               when v_slot = 2 and parent2_call_outcome is null then 'failed'::public.call_outcome
+               else parent2_call_outcome
+             end
+       where night_id = p_night_id
+         and acknowledged_at is null;
+      v_recovered := true;
+    end if;
+
+    -- Initial dispatch never received a CallSid or callback.
+    if v_attempt.attempt = 1
+       and v_attempt.call_sid is null
+       and v_attempt.dispatch_status = 'dispatching'
+       and v_attempt.dispatch_started_at < now() - interval '90 seconds' then
+      update public.voice_call_attempts
+         set dispatch_status = 'failed'
+       where id = v_attempt.id
+         and call_sid is null;
+      update public.escalations
+         set parent1_call_outcome = case
+               when v_slot = 1 and parent1_call_outcome is null then 'failed'::public.call_outcome
+               else parent1_call_outcome
+             end,
+             parent2_call_outcome = case
+               when v_slot = 2 and parent2_call_outcome is null then 'failed'::public.call_outcome
+               else parent2_call_outcome
+             end
+       where night_id = p_night_id
+         and acknowledged_at is null;
+      v_recovered := true;
+    end if;
+
+    -- Retry was claimed but bind_voice_call_sid never stored a SID.
+    if v_attempt.attempt > 1
+       and v_attempt.call_sid is null
+       and coalesce(v_attempt.dispatch_started_at, v_attempt.created_at) < now() - interval '45 seconds' then
+      update public.voice_call_attempts
+         set dispatch_status = 'failed'
+       where id = v_attempt.id
+         and call_sid is null;
+      update public.escalations
+         set parent1_retry_open = case when v_slot = 1 then false else parent1_retry_open end,
+             parent2_retry_open = case when v_slot = 2 then false else parent2_retry_open end,
+             parent1_call_outcome = case
+               when v_slot = 1 and parent1_call_outcome is null then 'failed'::public.call_outcome
+               else parent1_call_outcome
+             end,
+             parent2_call_outcome = case
+               when v_slot = 2 and parent2_call_outcome is null then 'failed'::public.call_outcome
+               else parent2_call_outcome
+             end
+       where night_id = p_night_id
+         and acknowledged_at is null;
+      v_recovered := true;
+    end if;
+  end loop;
+
+  return jsonb_build_object('ok', true, 'recovered', v_recovered, 'retries', v_retries);
 end;
 $$;
 
@@ -675,13 +924,15 @@ revoke all on function public.bind_voice_call_sid(uuid, smallint, smallint, text
 revoke all on function public.record_voice_answer(uuid, smallint, smallint, text, text) from public, anon, authenticated;
 revoke all on function public.record_voice_terminal(uuid, smallint, smallint, text, text) from public, anon, authenticated;
 revoke all on function public.claim_voicemail_retry(uuid, smallint, text, text) from public, anon, authenticated;
-revoke all on function public.fail_voice_dispatch(uuid, smallint, smallint) from public, anon, authenticated;
+revoke all on function public.fail_voice_dispatch(uuid, smallint, smallint, uuid) from public, anon, authenticated;
 revoke all on function public.recover_stale_voice_dispatches(uuid) from public, anon, authenticated;
+revoke all on function public.recover_voice_call_work(uuid) from public, anon, authenticated;
 
 grant execute on function public.begin_voice_attempt(uuid, smallint, smallint) to service_role;
 grant execute on function public.bind_voice_call_sid(uuid, smallint, smallint, text) to service_role;
 grant execute on function public.record_voice_answer(uuid, smallint, smallint, text, text) to service_role;
 grant execute on function public.record_voice_terminal(uuid, smallint, smallint, text, text) to service_role;
 grant execute on function public.claim_voicemail_retry(uuid, smallint, text, text) to service_role;
-grant execute on function public.fail_voice_dispatch(uuid, smallint, smallint) to service_role;
+grant execute on function public.fail_voice_dispatch(uuid, smallint, smallint, uuid) to service_role;
 grant execute on function public.recover_stale_voice_dispatches(uuid) to service_role;
+grant execute on function public.recover_voice_call_work(uuid) to service_role;

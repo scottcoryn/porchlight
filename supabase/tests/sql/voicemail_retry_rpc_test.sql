@@ -214,7 +214,12 @@ insert into public.escalations (night_id) values ('15151515-1515-1515-1515-15151
 select public.record_voice_answer('15151515-1515-1515-1515-151515151515'::uuid, 1::smallint, 1::smallint, 'CA-fail', 'machine_start');
 select public.record_voice_terminal('15151515-1515-1515-1515-151515151515'::uuid, 1::smallint, 1::smallint, 'CA-fail', 'completed');
 select public.claim_voicemail_retry('15151515-1515-1515-1515-151515151515'::uuid, 1::smallint, 'CA-fail', 'machine_start');
-select public.fail_voice_dispatch('15151515-1515-1515-1515-151515151515'::uuid, 1::smallint, 2::smallint);
+select public.fail_voice_dispatch(
+  '15151515-1515-1515-1515-151515151515'::uuid,
+  1::smallint,
+  2::smallint,
+  (select dispatch_token from public.voice_call_attempts where night_id = '15151515-1515-1515-1515-151515151515' and attempt = 2)
+);
 select pg_temp.assert_true(
   (select parent1_retry_open from public.escalations where night_id = '15151515-1515-1515-1515-151515151515') = false,
   'failed dispatch clears retry_open'
@@ -270,6 +275,194 @@ select pg_temp.assert_true(
 select pg_temp.assert_true(
   not has_table_privilege('authenticated', 'public.voice_call_attempts', 'select'),
   'authenticated cannot read voice_call_attempts'
+);
+
+-- 8. Status-before-voice persists terminal state; voice classification can then claim without replay.
+insert into public.nights (id, teen_id, family_id, night_date, effective_curfew_at, status)
+values (
+  '17171717-1717-1717-1717-171717171717',
+  'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+  'cccccccc-cccc-cccc-cccc-cccccccccccc',
+  '2026-12-16',
+  '2026-12-17T06:00:00Z',
+  'escalating'
+);
+insert into public.escalations (night_id) values ('17171717-1717-1717-1717-171717171717');
+select public.begin_voice_attempt('17171717-1717-1717-1717-171717171717'::uuid, 1::smallint, 1::smallint);
+select public.record_voice_terminal('17171717-1717-1717-1717-171717171717'::uuid, 1::smallint, 1::smallint, 'CA-order', 'completed');
+select pg_temp.assert_true(
+  (select terminal_status from public.voice_call_attempts where call_sid = 'CA-order') = 'completed',
+  'status-before-voice persists the terminal callback'
+);
+select pg_temp.assert_true(
+  (public.record_voice_answer('17171717-1717-1717-1717-171717171717'::uuid, 1::smallint, 1::smallint, 'CA-order', 'machine_start') ->> 'terminal') = 'true',
+  'later voice callback sees the call is already terminal'
+);
+select pg_temp.assert_true(
+  (public.claim_voicemail_retry('17171717-1717-1717-1717-171717171717'::uuid, 1::smallint, 'CA-order', 'machine_start') ->> 'retry') = 'true',
+  'voice-after-terminal can claim the retry without a status replay'
+);
+
+-- 9. Missing terminal callback recovers after the bounded timeout.
+insert into public.nights (id, teen_id, family_id, night_date, effective_curfew_at, status)
+values (
+  '18181818-1818-1818-1818-181818181818',
+  'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+  'cccccccc-cccc-cccc-cccc-cccccccccccc',
+  '2026-12-15',
+  '2026-12-16T06:00:00Z',
+  'escalating'
+);
+insert into public.escalations (night_id) values ('18181818-1818-1818-1818-181818181818');
+select public.record_voice_answer('18181818-1818-1818-1818-181818181818'::uuid, 1::smallint, 1::smallint, 'CA-missing', 'machine_start');
+update public.voice_call_attempts
+   set voicemail_recorded_at = now() - interval '91 seconds',
+       created_at = now() - interval '91 seconds'
+ where call_sid = 'CA-missing';
+select pg_temp.assert_true(
+  (public.recover_voice_call_work('18181818-1818-1818-1818-181818181818'::uuid) -> 'retries' -> 0 ->> 'attempt') = '2',
+  'missing terminal callback recovers a pending voicemail retry after timeout'
+);
+select pg_temp.assert_true(
+  (select terminal_status from public.voice_call_attempts where call_sid = 'CA-missing') = 'callback_timeout',
+  'missing terminal recovery records callback_timeout'
+);
+select pg_temp.assert_true(
+  (select parent1_call_attempts from public.escalations where night_id = '18181818-1818-1818-1818-181818181818') = 2,
+  'missing callback recovery stays within the retry sequence'
+);
+
+insert into public.nights (id, teen_id, family_id, night_date, effective_curfew_at, status)
+values (
+  '23232323-2323-2323-2323-232323232323',
+  'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+  'cccccccc-cccc-cccc-cccc-cccccccccccc',
+  '2026-12-10',
+  '2026-12-11T06:00:00Z',
+  'escalating'
+);
+insert into public.escalations (night_id) values ('23232323-2323-2323-2323-232323232323');
+select public.begin_voice_attempt('23232323-2323-2323-2323-232323232323'::uuid, 1::smallint, 1::smallint);
+select public.bind_voice_call_sid('23232323-2323-2323-2323-232323232323'::uuid, 1::smallint, 1::smallint, 'CA-unknown-timeout');
+update public.voice_call_attempts
+   set dispatch_started_at = now() - interval '91 seconds',
+       created_at = now() - interval '91 seconds'
+ where call_sid = 'CA-unknown-timeout';
+select public.recover_voice_call_work('23232323-2323-2323-2323-232323232323'::uuid);
+select pg_temp.assert_true(
+  (select parent1_call_outcome from public.escalations where night_id = '23232323-2323-2323-2323-232323232323') = 'failed',
+  'missing callbacks without voicemail unblock Parent 2 after timeout'
+);
+select pg_temp.assert_true(
+  (select count(*) from public.voice_call_attempts where night_id = '23232323-2323-2323-2323-232323232323') = 1,
+  'missing callbacks without voicemail do not place a retry'
+);
+
+-- 10. Unbound retry SID after timeout unblocks Parent 2 and honors the cap.
+insert into public.nights (id, teen_id, family_id, night_date, effective_curfew_at, status)
+values (
+  '19191919-1919-1919-1919-191919191919',
+  'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+  'cccccccc-cccc-cccc-cccc-cccccccccccc',
+  '2026-12-14',
+  '2026-12-15T06:00:00Z',
+  'escalating'
+);
+insert into public.escalations (night_id) values ('19191919-1919-1919-1919-191919191919');
+select public.record_voice_answer('19191919-1919-1919-1919-191919191919'::uuid, 1::smallint, 1::smallint, 'CA-unbind', 'machine_start');
+select public.record_voice_terminal('19191919-1919-1919-1919-191919191919'::uuid, 1::smallint, 1::smallint, 'CA-unbind', 'completed');
+select public.claim_voicemail_retry('19191919-1919-1919-1919-191919191919'::uuid, 1::smallint, 'CA-unbind', 'machine_start');
+update public.voice_call_attempts
+   set dispatch_started_at = now() - interval '46 seconds',
+       created_at = now() - interval '46 seconds'
+ where night_id = '19191919-1919-1919-1919-191919191919'
+   and attempt = 2;
+select public.recover_voice_call_work('19191919-1919-1919-1919-191919191919'::uuid);
+select pg_temp.assert_true(
+  (select parent1_retry_open from public.escalations where night_id = '19191919-1919-1919-1919-191919191919') = false,
+  'unbound retry SID recovery clears retry_open'
+);
+select pg_temp.assert_true(
+  (select count(*) from public.voice_call_attempts where night_id = '19191919-1919-1919-1919-191919191919') = 2,
+  'unbound retry recovery does not create a fourth attempt'
+);
+
+-- 11. Late REST failure cannot clear an active retry after the SID is bound.
+insert into public.nights (id, teen_id, family_id, night_date, effective_curfew_at, status)
+values (
+  '20202020-2020-2020-2020-202020202020',
+  'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+  'cccccccc-cccc-cccc-cccc-cccccccccccc',
+  '2026-12-13',
+  '2026-12-14T06:00:00Z',
+  'escalating'
+);
+insert into public.escalations (night_id) values ('20202020-2020-2020-2020-202020202020');
+select public.record_voice_answer('20202020-2020-2020-2020-202020202020'::uuid, 1::smallint, 1::smallint, 'CA-late-fail', 'machine_start');
+select public.record_voice_terminal('20202020-2020-2020-2020-202020202020'::uuid, 1::smallint, 1::smallint, 'CA-late-fail', 'completed');
+select public.claim_voicemail_retry('20202020-2020-2020-2020-202020202020'::uuid, 1::smallint, 'CA-late-fail', 'machine_start');
+select public.bind_voice_call_sid('20202020-2020-2020-2020-202020202020'::uuid, 1::smallint, 2::smallint, 'CA-bound-2');
+select public.fail_voice_dispatch(
+  '20202020-2020-2020-2020-202020202020'::uuid,
+  1::smallint,
+  2::smallint,
+  (select dispatch_token from public.voice_call_attempts where night_id = '20202020-2020-2020-2020-202020202020' and attempt = 2)
+);
+select pg_temp.assert_true(
+  (select parent1_retry_open from public.escalations where night_id = '20202020-2020-2020-2020-202020202020'),
+  'late REST failure must not clear retry_open after the CallSid is bound'
+);
+select pg_temp.assert_true(
+  (select call_sid from public.voice_call_attempts where night_id = '20202020-2020-2020-2020-202020202020' and attempt = 2) = 'CA-bound-2',
+  'late REST failure must not overwrite a bound CallSid'
+);
+select pg_temp.assert_true(
+  (select parent1_call_outcome from public.escalations where night_id = '20202020-2020-2020-2020-202020202020') is null,
+  'late REST failure must not mark an active retry failed'
+);
+select public.fail_voice_dispatch(
+  '20202020-2020-2020-2020-202020202020'::uuid,
+  1::smallint,
+  2::smallint,
+  '00000000-0000-0000-0000-000000000000'::uuid
+);
+select pg_temp.assert_true(
+  (select parent1_retry_open from public.escalations where night_id = '20202020-2020-2020-2020-202020202020'),
+  'a mismatched dispatch token cannot clear an active retry'
+);
+
+-- 12. Second begin_voice_attempt does not claim the initial call.
+insert into public.nights (id, teen_id, family_id, night_date, effective_curfew_at, status)
+values (
+  '21212121-2121-2121-2121-212121212121',
+  'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+  'cccccccc-cccc-cccc-cccc-cccccccccccc',
+  '2026-12-12',
+  '2026-12-13T06:00:00Z',
+  'escalating'
+);
+insert into public.escalations (night_id) values ('21212121-2121-2121-2121-212121212121');
+select pg_temp.assert_true(
+  (public.begin_voice_attempt('21212121-2121-2121-2121-212121212121'::uuid, 1::smallint, 1::smallint) ->> 'claimed') = 'true',
+  'the first initial dispatch claims attempt 1'
+);
+select pg_temp.assert_true(
+  (public.begin_voice_attempt('21212121-2121-2121-2121-212121212121'::uuid, 1::smallint, 1::smallint) ->> 'claimed') = 'false',
+  'a second initial dispatch cannot claim attempt 1'
+);
+
+-- 13. Least privilege for the new recovery and tokenized fail functions.
+select pg_temp.assert_true(
+  not has_function_privilege('anon', 'public.fail_voice_dispatch(uuid, smallint, smallint, uuid)', 'execute'),
+  'anon cannot execute fail_voice_dispatch'
+);
+select pg_temp.assert_true(
+  not has_function_privilege('authenticated', 'public.recover_voice_call_work(uuid)', 'execute'),
+  'authenticated cannot execute recover_voice_call_work'
+);
+select pg_temp.assert_true(
+  has_function_privilege('service_role', 'public.recover_voice_call_work(uuid)', 'execute'),
+  'service_role can execute recover_voice_call_work'
 );
 
 select 'voicemail retry SQL checks passed' as result;

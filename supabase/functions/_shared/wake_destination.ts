@@ -15,13 +15,21 @@ export async function resolveWakeCallPhone(
   nightId: string,
   parentSlot: 1 | 2,
 ): Promise<string | null> {
-  const { data: night } = await admin.from("nights").select("*").eq("id", nightId).maybeSingle();
+  const nightResult = await admin.from("nights").select("*").eq("id", nightId).maybeSingle();
+  if (nightResult.error) throw new Error(nightResult.error.message ?? "night lookup failed");
+  const night = nightResult.data;
   if (!night) return null;
-  const { data: teen } = await admin.from("teens").select("*").eq("user_id", night.teen_id).maybeSingle();
-  const { data: family } = await admin.from("families").select("*").eq("id", night.family_id).maybeSingle();
+  const teenResult = await admin.from("teens").select("*").eq("user_id", night.teen_id).maybeSingle();
+  if (teenResult.error) throw new Error(teenResult.error.message ?? "teen lookup failed");
+  const familyResult = await admin.from("families").select("*").eq("id", night.family_id).maybeSingle();
+  if (familyResult.error) throw new Error(familyResult.error.message ?? "family lookup failed");
+  const teen = teenResult.data;
+  const family = familyResult.data;
   if (!teen || !family) return null;
 
-  const { data: homeRows } = await admin.from("home_locations").select("*").eq("family_id", family.id);
+  const homeResult = await admin.from("home_locations").select("*").eq("family_id", family.id);
+  if (homeResult.error) throw new Error(homeResult.error.message ?? "home lookup failed");
+  const homeRows = homeResult.data;
   const homes: HomeLocationRecord[] = (homeRows ?? []).map((row) => ({
     id: String(row.id),
     label: String(row.label ?? "Home"),
@@ -57,7 +65,9 @@ export async function resolveWakeCallPhone(
     primaryHome,
   });
 
-  const { data: caregiverRows } = await admin.from("caregivers").select("*").eq("family_id", night.family_id);
+  const caregiverResult = await admin.from("caregivers").select("*").eq("family_id", night.family_id);
+  if (caregiverResult.error) throw new Error(caregiverResult.error.message ?? "caregiver lookup failed");
+  const caregiverRows = caregiverResult.data;
   const caregivers: CaregiverRecord[] = (caregiverRows ?? []).map((row) => ({
     id: row.id,
     userId: row.user_id ?? null,
@@ -66,7 +76,9 @@ export async function resolveWakeCallPhone(
     phoneE164: row.phone_e164 ?? null,
     alertEnabled: row.alert_enabled !== false,
   }));
-  const { data: routeRows } = await admin.from("teen_caregiver_routes").select("*").eq("teen_id", night.teen_id);
+  const routeResult = await admin.from("teen_caregiver_routes").select("*").eq("teen_id", night.teen_id);
+  if (routeResult.error) throw new Error(routeResult.error.message ?? "route lookup failed");
+  const routeRows = routeResult.data;
   const routes: CaregiverRouteRecord[] = (routeRows ?? []).map((row) => ({
     teenId: row.teen_id,
     homeLocationId: row.home_location_id ?? null,

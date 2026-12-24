@@ -26,16 +26,26 @@ export async function parentIds(
   admin: SupabaseClient,
   familyId: string,
 ): Promise<{ user_id: string; parent_slot: number | null; phone_e164: string | null }[]> {
-  const { data: members } = await admin
+  const membersResult = await admin
     .from("family_members")
     .select("user_id, parent_slot")
     .eq("family_id", familyId)
     .eq("role", "parent");
+  if (membersResult.error) {
+    throw new Error(membersResult.error.message ?? "parent lookup failed");
+  }
+  const members = membersResult.data;
   const ids = (members ?? []).map((m) => m.user_id);
-  const { data: profiles } = await admin
-    .from("profiles")
-    .select("id, phone_e164")
-    .in("id", ids);
+  const profilesResult = ids.length === 0
+    ? { data: [], error: null }
+    : await admin
+      .from("profiles")
+      .select("id, phone_e164")
+      .in("id", ids);
+  if (profilesResult.error) {
+    throw new Error(profilesResult.error.message ?? "parent phone lookup failed");
+  }
+  const profiles = profilesResult.data;
   const phones = new Map((profiles ?? []).map((p) => [p.id, p.phone_e164]));
   return (members ?? []).map((m) => ({
     user_id: m.user_id,

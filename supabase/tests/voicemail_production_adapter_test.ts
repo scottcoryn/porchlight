@@ -65,7 +65,9 @@ class FakeAdmin {
   readError: string | null = null;
   rpcImpl: (name: string, params: Record<string, unknown>) => { data: unknown; error: { message: string } | null } =
     (name) => {
-      if (name === "record_voice_answer") return { data: { ok: true, attempt: 1, voicemail: true }, error: null };
+      if (name === "record_voice_answer") {
+        return { data: { ok: true, attempt: 1, voicemail: true, terminal: false, answered_by: "machine_end_beep" }, error: null };
+      }
       if (name === "record_voice_terminal") {
         return {
           data: {
@@ -79,7 +81,7 @@ class FakeAdmin {
         };
       }
       if (name === "claim_voicemail_retry") {
-        return { data: { retry: true, attempt: 2, reason: "voicemail" }, error: null };
+        return { data: { retry: true, attempt: 2, reason: "voicemail", dispatch_token: "token-2" }, error: null };
       }
       if (name === "bind_voice_call_sid") return { data: { ok: true, call_sid: "CA-retry" }, error: null };
       if (name === "fail_voice_dispatch") return { data: { ok: true }, error: null };
@@ -228,7 +230,10 @@ Deno.test("production adapter maps SQL nulls, claim failures, and acknowledgemen
 
   admin.readError = null;
   admin.rpcImpl = () => ({ data: { ok: false }, error: null });
-  await assertRejects(() => runtime.failDispatch(NIGHT, 1, 2));
+  await assertRejects(() => runtime.failDispatch(NIGHT, 1, 2, "token-2"));
+
+  admin.readError = "nights unavailable";
+  await assertRejects(() => runtime.loadScript(NIGHT));
 });
 
 Deno.test("production status adapter releases the retry lock when placeRetry throws", async () => {
@@ -248,7 +253,79 @@ Deno.test("production status adapter releases the retry lock when placeRetry thr
     p_night_id: NIGHT,
     p_parent_slot: 1,
     p_attempt: 2,
+    p_dispatch_token: "token-2",
   });
+});
+
+Deno.test("production status adapter persists unclassified terminal callbacks without requiring replay", async () => {
+  const admin = new FakeAdmin();
+  admin.rpcImpl = (name) => {
+    if (name === "record_voice_terminal") {
+      return {
+        data: { ok: true, attempt: 1, answered_by: null, voicemail: false, acknowledged: false },
+        error: null,
+      };
+    }
+    return { data: { ok: true }, error: null };
+  };
+  let placed = 0;
+  const response = await handleTwilioStatus(
+    await signedRequest("twilio-status", `night_id=${NIGHT}&parent_slot=1&attempt=1`, {
+      CallSid: "CA1",
+      CallStatus: "completed",
+    }),
+    { authToken: AUTH, webhookBase: BASE, runtime: runtimeFor(admin, async () => {
+      placed += 1;
+      return "CA-retry";
+    }) },
+  );
+  assertEquals(response.status, 200);
+  assertEquals((await response.json()).deferred, true);
+  assertEquals(placed, 0);
+  assertEquals(admin.calls.map((call) => call.name), ["record_voice_terminal"]);
+});
+
+Deno.test("production voice adapter recovers a retry when terminal status is already stored", async () => {
+  const admin = new FakeAdmin();
+  admin.rpcImpl = (name) => {
+    if (name === "record_voice_answer") {
+      return {
+        data: {
+          ok: true,
+          attempt: 1,
+          voicemail: true,
+          terminal: true,
+          answered_by: "machine_start",
+          call_sid: "CA1",
+        },
+        error: null,
+      };
+    }
+    if (name === "claim_voicemail_retry") {
+      return { data: { retry: true, attempt: 2, reason: "voicemail", dispatch_token: "token-2" }, error: null };
+    }
+    if (name === "bind_voice_call_sid") return { data: { ok: true, call_sid: "CA-retry" }, error: null };
+    return { data: { ok: true }, error: null };
+  };
+  let placed = 0;
+  const response = await handleTwilioVoice(
+    await signedRequest("twilio-voice", `night_id=${NIGHT}&parent_slot=1&attempt=1`, {
+      CallSid: "CA1",
+      AnsweredBy: "machine_start",
+    }),
+    { authToken: AUTH, webhookBase: BASE, runtime: runtimeFor(admin, async () => {
+      placed += 1;
+      return "CA-retry";
+    }) },
+  );
+  assertEquals(response.status, 200);
+  assertStringIncludes(await response.text(), "<Hangup/>");
+  assertEquals(placed, 1);
+  assertEquals(admin.calls.map((call) => call.name), [
+    "record_voice_answer",
+    "claim_voicemail_retry",
+    "bind_voice_call_sid",
+  ]);
 });
 
 Deno.test("production entrypoints use the shared handlers and keep test calls off AMD", async () => {
@@ -271,6 +348,8 @@ Deno.test("production entrypoints use the shared handlers and keep test calls of
   assertStringIncludes(runtime, "machineDetection: true");
   assertStringIncludes(evaluate, "catch");
   assertStringIncludes(evaluate, "recover_stale_voice_dispatches");
+  assertStringIncludes(evaluate, "recover_voice_call_work");
+  assertStringIncludes(runtime, "p_dispatch_token");
   assertEquals(testCall.includes("machineDetection"), false);
   assertStringIncludes(migration, "for update");
   assertStringIncludes(migration, "voice_night_acknowledged");
