@@ -34,6 +34,17 @@ final class CurfewEngineTests: XCTestCase {
         XCTAssertNotNil(PhoneValidator.validationMessage("123"))
     }
 
+    func testInviteCodeValidationMessages() {
+        XCTAssertEqual(InviteCodeValidator.validationMessage(""), "Enter your 6-character family invite code.")
+        XCTAssertEqual(InviteCodeValidator.validationMessage("   "), "Enter your 6-character family invite code.")
+        XCTAssertEqual(
+            InviteCodeValidator.validationMessage("ABC"),
+            "Invite codes are 6 characters. Double-check the code from your parent and try again."
+        )
+        XCTAssertNil(InviteCodeValidator.validationMessage("ab-c12 3"))
+        XCTAssertEqual(InviteCodeValidator.normalized("ab-c12 3"), "ABC123")
+    }
+
     func testRestURLKeepsPostgRESTQuerySeparator() {
         let url = APIClient.supabaseURL("rest/v1/family_members?user_id=eq.abc&select=*")
         XCTAssertEqual(url.absoluteString.contains("family_members?user_id=eq.abc"), true)

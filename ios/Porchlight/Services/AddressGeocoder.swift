@@ -63,6 +63,28 @@ enum PhoneValidator {
     }
 }
 
+enum InviteCodeValidator {
+    static func normalized(_ raw: String) -> String {
+        raw
+            .replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: "-", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased()
+    }
+
+    static func validationMessage(_ raw: String) -> String? {
+        let code = normalized(raw)
+        if code.isEmpty {
+            return "Enter your 6-character family invite code."
+        }
+        let isSixAlphanumeric = code.count == 6 && code.allSatisfy { $0.isLetter || $0.isNumber }
+        if !isSixAlphanumeric {
+            return "Invite codes are 6 characters. Double-check the code from your parent and try again."
+        }
+        return nil
+    }
+}
+
 enum AddressGeocoder {
     static let failureMessage = "Couldn't find that street address. Enter a full street address, city, and state (for example, 123 Main St, South Bend, IN)."
 

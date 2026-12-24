@@ -64,10 +64,18 @@ struct OnboardingFlowView: View {
         .task {
             await model.refreshBootstrap()
         }
-        .onChange(of: familyName) { _, _ in setupError = nil }
-        .onChange(of: homeAddress) { _, _ in setupError = nil }
-        .onChange(of: phone) { _, _ in setupError = nil }
-        .onChange(of: inviteCode) { _, _ in setupError = nil }
+        .onChange(of: role) { _, _ in clearSetupError() }
+        .onChange(of: creating) { _, _ in clearSetupError() }
+        .onChange(of: familyName) { _, _ in clearSetupError() }
+        .onChange(of: homeAddress) { _, _ in clearSetupError() }
+        .onChange(of: phone) { _, _ in clearSetupError() }
+        .onChange(of: inviteCode) { _, _ in clearSetupError() }
+        .onChange(of: radius) { _, _ in clearSetupError() }
+    }
+
+    private func clearSetupError() {
+        setupError = nil
+        model.errorMessage = nil
     }
 
     private var buttonTitle: String {
@@ -134,8 +142,8 @@ struct OnboardingFlowView: View {
                 showError(message, proxy: proxy)
                 return
             }
-        } else if inviteCode.trimmingCharacters(in: .whitespacesAndNewlines).count != 6 {
-            showError("Enter the 6-character invite code.", proxy: proxy)
+        } else if let message = InviteCodeValidator.validationMessage(inviteCode) {
+            showError(message, proxy: proxy)
             return
         }
 
@@ -165,7 +173,7 @@ struct OnboardingFlowView: View {
                 )
             } else {
                 try await model.joinFamily(
-                    inviteCode: inviteCode.trimmingCharacters(in: .whitespacesAndNewlines),
+                    inviteCode: InviteCodeValidator.normalized(inviteCode),
                     role: role,
                     phoneE164: normalizedPhone
                 )
