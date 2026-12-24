@@ -62,6 +62,7 @@ async function recoverTerminalVoicemailRetry(input: {
     parentSlot: input.parentSlot,
     nextAttempt: claim.attempt ?? 2,
     dispatchToken: claim.dispatchToken ?? null,
+    originalCalledTo: claim.calledTo ?? null,
   });
 }
 

@@ -81,10 +81,11 @@ class FakeAdmin {
         };
       }
       if (name === "claim_voicemail_retry") {
-        return { data: { retry: true, attempt: 2, reason: "voicemail", dispatch_token: "token-2" }, error: null };
+        return { data: { retry: true, attempt: 2, reason: "voicemail", dispatch_token: "token-2", called_to: "+14155550100" }, error: null };
       }
       if (name === "bind_voice_call_sid") return { data: { ok: true, call_sid: "CA-retry" }, error: null };
       if (name === "fail_voice_dispatch") return { data: { ok: true }, error: null };
+      if (name === "voice_retry_recipient_matches") return { data: { ok: true, match: true }, error: null };
       return { data: { ok: true }, error: null };
     };
 
@@ -165,6 +166,7 @@ Deno.test("production status adapter claims and binds through the real RPC names
   assertEquals(admin.calls.map((call) => call.name), [
     "record_voice_terminal",
     "claim_voicemail_retry",
+    "voice_retry_recipient_matches",
     "bind_voice_call_sid",
   ]);
   assertEquals(admin.calls[0]?.params, {
@@ -181,6 +183,11 @@ Deno.test("production status adapter claims and binds through the real RPC names
     p_answered_by: "machine_start",
   });
   assertEquals(admin.calls[2]?.params, {
+    p_night_id: NIGHT,
+    p_parent_slot: 1,
+    p_current_phone: "+14155550100",
+  });
+  assertEquals(admin.calls[3]?.params, {
     p_night_id: NIGHT,
     p_parent_slot: 1,
     p_attempt: 2,
@@ -302,9 +309,10 @@ Deno.test("production voice adapter recovers a retry when terminal status is alr
       };
     }
     if (name === "claim_voicemail_retry") {
-      return { data: { retry: true, attempt: 2, reason: "voicemail", dispatch_token: "token-2" }, error: null };
+      return { data: { retry: true, attempt: 2, reason: "voicemail", dispatch_token: "token-2", called_to: "+14155550100" }, error: null };
     }
     if (name === "bind_voice_call_sid") return { data: { ok: true, call_sid: "CA-retry" }, error: null };
+    if (name === "voice_retry_recipient_matches") return { data: { ok: true, match: true }, error: null };
     return { data: { ok: true }, error: null };
   };
   let placed = 0;
@@ -324,6 +332,7 @@ Deno.test("production voice adapter recovers a retry when terminal status is alr
   assertEquals(admin.calls.map((call) => call.name), [
     "record_voice_answer",
     "claim_voicemail_retry",
+    "voice_retry_recipient_matches",
     "bind_voice_call_sid",
   ]);
 });
@@ -355,4 +364,6 @@ Deno.test("production entrypoints use the shared handlers and keep test calls of
   assertStringIncludes(migration, "voice_night_acknowledged");
   assertStringIncludes(migration, "from public.nights where id = p_night_id for update");
   assertStringIncludes(migration, "from public.escalations where night_id = p_night_id for update");
+  assertStringIncludes(migration, "voice_lock_ack_stores");
+  assertStringIncludes(migration, "called_to");
 });

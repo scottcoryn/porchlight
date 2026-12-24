@@ -314,18 +314,24 @@ values (
   'escalating'
 );
 insert into public.escalations (night_id) values ('18181818-1818-1818-1818-181818181818');
+select public.begin_voice_attempt('18181818-1818-1818-1818-181818181818'::uuid, 1::smallint, 1::smallint, '+14155550100');
 select public.record_voice_answer('18181818-1818-1818-1818-181818181818'::uuid, 1::smallint, 1::smallint, 'CA-missing', 'machine_start');
 update public.voice_call_attempts
    set voicemail_recorded_at = now() - interval '91 seconds',
        created_at = now() - interval '91 seconds'
  where call_sid = 'CA-missing';
 select pg_temp.assert_true(
-  (public.recover_voice_call_work('18181818-1818-1818-1818-181818181818'::uuid) -> 'retries' -> 0 ->> 'attempt') = '2',
-  'missing terminal callback recovers a pending voicemail retry after timeout'
+  (public.recover_voice_call_work('18181818-1818-1818-1818-181818181818'::uuid) -> 'pending_confirmations' -> 0 ->> 'call_sid') = 'CA-missing',
+  'missing terminal callback returns the CallSid for Twilio confirmation instead of assuming it ended'
 );
 select pg_temp.assert_true(
-  (select terminal_status from public.voice_call_attempts where call_sid = 'CA-missing') = 'callback_timeout',
-  'missing terminal recovery records callback_timeout'
+  (select terminal_at from public.voice_call_attempts where call_sid = 'CA-missing') is null,
+  'missing terminal recovery does not mark the call ended before Twilio confirms status'
+);
+select public.record_voice_terminal('18181818-1818-1818-1818-181818181818'::uuid, 1::smallint, 1::smallint, 'CA-missing', 'completed');
+select pg_temp.assert_true(
+  (public.recover_voice_call_work('18181818-1818-1818-1818-181818181818'::uuid) -> 'retries' -> 0 ->> 'attempt') = '2',
+  'confirmed terminal status recovers a pending voicemail retry'
 );
 select pg_temp.assert_true(
   (select parent1_call_attempts from public.escalations where night_id = '18181818-1818-1818-1818-181818181818') = 2,
@@ -463,6 +469,127 @@ select pg_temp.assert_true(
 select pg_temp.assert_true(
   has_function_privilege('service_role', 'public.recover_voice_call_work(uuid)', 'execute'),
   'service_role can execute recover_voice_call_work'
+);
+
+-- 14. Bound completed retry with no AnsweredBy unblocks Parent 2 after grace, without a retry.
+insert into public.nights (id, teen_id, family_id, night_date, effective_curfew_at, status)
+values (
+  '25252525-2525-2525-2525-252525252525',
+  'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+  'cccccccc-cccc-cccc-cccc-cccccccccccc',
+  '2026-12-08',
+  '2026-12-09T06:00:00Z',
+  'escalating'
+);
+insert into public.escalations (night_id, parent1_retry_open) values ('25252525-2525-2525-2525-252525252525', true);
+select public.begin_voice_attempt('25252525-2525-2525-2525-252525252525'::uuid, 1::smallint, 1::smallint, '+14155550100');
+select public.record_voice_answer('25252525-2525-2525-2525-252525252525'::uuid, 1::smallint, 1::smallint, 'CA-retry-open', 'machine_start');
+select public.record_voice_terminal('25252525-2525-2525-2525-252525252525'::uuid, 1::smallint, 1::smallint, 'CA-retry-open', 'completed');
+select public.claim_voicemail_retry('25252525-2525-2525-2525-252525252525'::uuid, 1::smallint, 'CA-retry-open', 'machine_start');
+select public.bind_voice_call_sid('25252525-2525-2525-2525-252525252525'::uuid, 1::smallint, 2::smallint, 'CA-bound-retry');
+select public.record_voice_terminal('25252525-2525-2525-2525-252525252525'::uuid, 1::smallint, 2::smallint, 'CA-bound-retry', 'completed');
+select public.recover_voice_call_work('25252525-2525-2525-2525-252525252525'::uuid);
+select pg_temp.assert_true(
+  (select parent1_retry_open from public.escalations where night_id = '25252525-2525-2525-2525-252525252525'),
+  'unclassified completed retry stays open during the grace window'
+);
+update public.voice_call_attempts
+   set terminal_at = now() - interval '91 seconds'
+ where call_sid = 'CA-bound-retry';
+select public.recover_voice_call_work('25252525-2525-2525-2525-252525252525'::uuid);
+select pg_temp.assert_true(
+  (select parent1_retry_open from public.escalations where night_id = '25252525-2525-2525-2525-252525252525') = false,
+  'unclassified completed retry closes retry_open after the grace window'
+);
+select pg_temp.assert_true(
+  (select count(*) from public.voice_call_attempts where night_id = '25252525-2525-2525-2525-252525252525') = 2,
+  'unclassified completed retry does not place another call'
+);
+select pg_temp.assert_true(
+  (select parent1_call_outcome from public.escalations where night_id = '25252525-2525-2525-2525-252525252525') = 'answered_no_ack',
+  'unclassified completed retry unblocks Parent 2 without assuming voicemail'
+);
+
+-- 15. Acknowledgement blocks the initial claim.
+insert into public.nights (id, teen_id, family_id, night_date, effective_curfew_at, status)
+values (
+  '26262626-2626-2626-2626-262626262626',
+  'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+  'cccccccc-cccc-cccc-cccc-cccccccccccc',
+  '2026-12-07',
+  '2026-12-08T06:00:00Z',
+  'acknowledged'
+);
+insert into public.escalations (night_id, acknowledged_at)
+values ('26262626-2626-2626-2626-262626262626', now());
+select pg_temp.assert_true(
+  (public.begin_voice_attempt('26262626-2626-2626-2626-262626262626'::uuid, 1::smallint, 1::smallint, '+14155550100') ->> 'claimed') = 'false',
+  'acknowledged nights cannot claim the initial call'
+);
+select pg_temp.assert_true(
+  (public.begin_voice_attempt('26262626-2626-2626-2626-262626262626'::uuid, 1::smallint, 1::smallint, '+14155550100') ->> 'reason') = 'acknowledged',
+  'initial claim reports acknowledgement'
+);
+select pg_temp.assert_true(
+  (select count(*) from public.voice_call_attempts where night_id = '26262626-2626-2626-2626-262626262626') = 0,
+  'acknowledged initial claim does not insert a call attempt'
+);
+
+insert into public.nights (id, teen_id, family_id, night_date, effective_curfew_at, status)
+values (
+  '28282828-2828-2828-2828-282828282828',
+  'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+  'cccccccc-cccc-cccc-cccc-cccccccccccc',
+  '2026-12-05',
+  '2026-12-06T06:00:00Z',
+  'escalating'
+);
+insert into public.escalations (night_id, acknowledged_at)
+values ('28282828-2828-2828-2828-282828282828', now());
+select pg_temp.assert_true(
+  (public.begin_voice_attempt('28282828-2828-2828-2828-282828282828'::uuid, 1::smallint, 1::smallint, '+14155550100') ->> 'reason') = 'acknowledged',
+  'escalations.acknowledged_at blocks the initial claim'
+);
+
+-- 16. Route change fails safely and does not keep retry_open.
+insert into public.nights (id, teen_id, family_id, night_date, effective_curfew_at, status)
+values (
+  '27272727-2727-2727-2727-272727272727',
+  'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+  'cccccccc-cccc-cccc-cccc-cccccccccccc',
+  '2026-12-06',
+  '2026-12-07T06:00:00Z',
+  'escalating'
+);
+insert into public.escalations (night_id) values ('27272727-2727-2727-2727-272727272727');
+select public.begin_voice_attempt('27272727-2727-2727-2727-272727272727'::uuid, 1::smallint, 1::smallint, '+14155550100');
+select public.record_voice_answer('27272727-2727-2727-2727-272727272727'::uuid, 1::smallint, 1::smallint, 'CA-route', 'machine_start');
+select public.record_voice_terminal('27272727-2727-2727-2727-272727272727'::uuid, 1::smallint, 1::smallint, 'CA-route', 'completed');
+select public.claim_voicemail_retry('27272727-2727-2727-2727-272727272727'::uuid, 1::smallint, 'CA-route', 'machine_start');
+select pg_temp.assert_true(
+  (public.voice_retry_recipient_matches('27272727-2727-2727-2727-272727272727'::uuid, 1::smallint, '+14155550100') ->> 'match') = 'true',
+  'retry recipient matches the original called number'
+);
+select pg_temp.assert_true(
+  (public.voice_retry_recipient_matches('27272727-2727-2727-2727-272727272727'::uuid, 1::smallint, '+14155550999') ->> 'reason') = 'recipient_changed',
+  'route change is rejected'
+);
+select pg_temp.assert_true(
+  (select parent1_retry_open from public.escalations where night_id = '27272727-2727-2727-2727-272727272727') = false,
+  'route change closes retry_open'
+);
+select pg_temp.assert_true(
+  (select called_to from public.voice_call_attempts where night_id = '27272727-2727-2727-2727-272727272727' and attempt = 1) = '+14155550100',
+  'original called recipient is persisted'
+);
+
+select pg_temp.assert_true(
+  not has_function_privilege('anon', 'public.voice_retry_recipient_matches(uuid, smallint, text)', 'execute'),
+  'anon cannot execute voice_retry_recipient_matches'
+);
+select pg_temp.assert_true(
+  has_function_privilege('service_role', 'public.begin_voice_attempt(uuid, smallint, smallint, text)', 'execute'),
+  'service_role can execute begin_voice_attempt'
 );
 
 select 'voicemail retry SQL checks passed' as result;

@@ -1,7 +1,8 @@
 import { handleCors, jsonResponse } from "./cors.ts";
 import { authenticateTwilioRequest } from "./twilio_signature.ts";
-import { isTerminalCallStatus, isVoicemailAnswer, parseAttempt, trustedRetryDestination } from "./voicemail.ts";
+import { isTerminalCallStatus, isVoicemailAnswer, parseAttempt } from "./voicemail.ts";
 import { supabaseVoiceRuntime, type VoiceCallRuntime } from "./voice_call_runtime.ts";
+import { dispatchClaimedRetry } from "./voice_retry_dispatch.ts";
 
 function mapOutcome(status: string, answeredAck: boolean) {
   if (answeredAck) return "answered_acked";
@@ -99,63 +100,19 @@ export async function handleTwilioStatus(
 
     const nextAttempt = claim.attempt ?? attempt + 1;
     const dispatchToken = claim.dispatchToken ?? null;
-
-    try {
-      if (await runtime.isAcknowledged(nightId)) {
-        await runtime.failDispatch(nightId, parentSlot, nextAttempt, dispatchToken);
-        return jsonResponse({ ok: true, retry: false, reason: "acknowledged" });
-      }
-    } catch {
-      return jsonResponse({ error: "Unable to read acknowledgement state" }, 503);
-    }
-
-    let databasePhone: string | null;
-    try {
-      databasePhone = await runtime.resolvePhone(nightId, parentSlot);
-    } catch {
-      return jsonResponse({ error: "Unable to read retry destination" }, 503);
-    }
-    const destination = trustedRetryDestination({
-      webhookTo: String(form.get("To") ?? ""),
-      databasePhone,
+    const dispatched = await dispatchClaimedRetry({
+      runtime,
+      nightId,
+      parentSlot,
+      nextAttempt,
+      dispatchToken,
+      originalCalledTo: claim.calledTo ?? null,
     });
-    if (!destination) {
-      try {
-        await runtime.failDispatch(nightId, parentSlot, nextAttempt, dispatchToken);
-      } catch {
-        return jsonResponse({ error: "Unable to release retry dispatch" }, 503);
-      }
-      return jsonResponse({ ok: true, retry: false, reason: "missing_destination" });
+    if (dispatched === "skipped") {
+      return jsonResponse({ error: "Unable to dispatch voicemail retry" }, 503);
     }
-
-    let sid: string | null = null;
-    try {
-      sid = await runtime.placeRetry({
-        to: destination,
-        nightId,
-        parentSlot,
-        attempt: nextAttempt,
-      });
-    } catch {
-      sid = null;
-    }
-    if (!sid) {
-      try {
-        await runtime.failDispatch(nightId, parentSlot, nextAttempt, dispatchToken);
-      } catch {
-        return jsonResponse({ error: "Unable to release retry dispatch" }, 503);
-      }
-      return jsonResponse({ ok: true, retry: false, reason: "dispatch_failed" });
-    }
-    try {
-      await runtime.bindSid({
-        nightId,
-        parentSlot,
-        attempt: nextAttempt,
-        callSid: sid,
-      });
-    } catch {
-      return jsonResponse({ error: "Retry placed but CallSid was not recorded" }, 503);
+    if (dispatched !== "placed") {
+      return jsonResponse({ ok: true, retry: false, reason: dispatched });
     }
     return jsonResponse({ ok: true, retry: true, attempt: nextAttempt });
   }

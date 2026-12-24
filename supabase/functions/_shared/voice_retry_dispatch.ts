@@ -8,7 +8,23 @@ export async function dispatchClaimedRetry(input: {
   parentSlot: 1 | 2;
   nextAttempt: number;
   dispatchToken: string | null;
-}): Promise<"placed" | "failed" | "skipped"> {
+  originalCalledTo?: string | null;
+}): Promise<"placed" | "failed" | "skipped" | "acknowledged" | "recipient_changed"> {
+  try {
+    if (await input.runtime.isAcknowledged(input.nightId)) {
+      await input.runtime.failDispatch(
+        input.nightId,
+        input.parentSlot,
+        input.nextAttempt,
+        input.dispatchToken,
+      );
+      return "acknowledged";
+    }
+  } catch (error) {
+    console.error("voicemail retry acknowledgement recheck failed", error);
+    return "skipped";
+  }
+
   let phone: string | null;
   try {
     phone = await input.runtime.resolvePhone(input.nightId, input.parentSlot);
@@ -25,6 +41,33 @@ export async function dispatchClaimedRetry(input: {
     );
     return "failed";
   }
+
+  try {
+    const matches = await input.runtime.recipientMatches(input.nightId, input.parentSlot, phone);
+    if (!matches) {
+      await input.runtime.failDispatch(
+        input.nightId,
+        input.parentSlot,
+        input.nextAttempt,
+        input.dispatchToken,
+      );
+      return "recipient_changed";
+    }
+  } catch (error) {
+    console.error("voicemail retry recipient check failed", error);
+    return "skipped";
+  }
+
+  if (input.originalCalledTo && input.originalCalledTo.trim() !== phone.trim()) {
+    await input.runtime.failDispatch(
+      input.nightId,
+      input.parentSlot,
+      input.nextAttempt,
+      input.dispatchToken,
+    );
+    return "recipient_changed";
+  }
+
   let sid: string | null = null;
   try {
     sid = input.placeCall

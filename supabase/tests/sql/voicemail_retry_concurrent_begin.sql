@@ -21,7 +21,7 @@ values (
   '2026-12-12T06:00:00Z',
   'escalating'
 )
-on conflict (id) do nothing;
+on conflict (teen_id, night_date) do nothing;
 
 insert into public.escalations (night_id)
 values ('22222222-2222-2222-2222-222222222222')

@@ -496,6 +496,8 @@ Deno.test("voicemail retry migration stays service-role only and scopes AMD to c
   assertStringIncludes(migration, "grant execute on function public.recover_stale_voice_dispatches(uuid) to service_role;");
   assertStringIncludes(migration, "grant execute on function public.recover_voice_call_work(uuid) to service_role;");
   assertStringIncludes(migration, "grant execute on function public.fail_voice_dispatch(uuid, smallint, smallint, uuid) to service_role;");
+  assertStringIncludes(migration, "grant execute on function public.begin_voice_attempt(uuid, smallint, smallint, text) to service_role;");
+  assertStringIncludes(migration, "grant execute on function public.voice_retry_recipient_matches(uuid, smallint, text) to service_role;");
   assertEquals(migration.includes("to anon"), false);
   assertEquals(migration.includes("'fax'"), false);
   assertStringIncludes(placeCall, 'body.set("MachineDetection", "Enable")');
@@ -505,11 +507,14 @@ Deno.test("voicemail retry migration stays service-role only and scopes AMD to c
   assertStringIncludes(evaluate, "machineDetection: true");
   assertStringIncludes(evaluate, "recover_stale_voice_dispatches");
   assertStringIncludes(evaluate, "recover_voice_call_work");
+  assertStringIncludes(evaluate, "pending_confirmations");
+  assertStringIncludes(evaluate, "lookupCallStatus");
   assertStringIncludes(evaluate, "begin_voice_attempt");
+  assertStringIncludes(placeCall, "Calls/${encodeURIComponent(callSid)}.json");
   assertStringIncludes(evaluate, "claimed");
   assertStringIncludes(evaluate, "bind_voice_call_sid");
   assertStringIncludes(voiceHandler, "recordedTerminal");
-  assertStringIncludes(statusHandler, "placeRetry");
+  assertStringIncludes(statusHandler, "dispatchClaimedRetry");
   assertStringIncludes(statusHandler, "awaiting_classification");
   assertEquals(statusHandler.includes("Waiting for answering-machine classification"), false);
   assertStringIncludes(voiceHandler, "authenticateTwilioRequest");
@@ -638,3 +643,241 @@ Deno.test("webhook URL normalization strips trailing slashes and preserves the q
   assertStringIncludes(xml, "https://example.functions.supabase.co/twilio-voice?night_id=test&parent_slot=1");
   assertEquals(xml.includes("//twilio-voice"), false);
 });
+
+Deno.test("bound completed retry with no AnsweredBy unblocks Parent 2 after the grace window", async () => {
+  const runtime = new MemoryVoiceRuntime();
+  runtime.recordInitialCall("night-1", "CA1");
+  await runtime.recordAnswer({
+    nightId: "night-1",
+    parentSlot: 1,
+    attempt: 1,
+    callSid: "CA1",
+    answeredBy: "machine_start",
+  });
+  await handleTwilioStatus(
+    await signedRequest({
+      functionName: "twilio-status",
+      query: "night_id=night-1&parent_slot=1&attempt=1",
+      params: { CallSid: "CA1", CallStatus: "completed" },
+    }),
+    config(runtime),
+  );
+  assertEquals(runtime.placed.map((call) => call.attempt), [2]);
+  runtime.bind("night-1", 1, 2, "CA-retry-2");
+
+  const status = await handleTwilioStatus(
+    await signedRequest({
+      functionName: "twilio-status",
+      query: "night_id=night-1&parent_slot=1&attempt=2",
+      params: { CallSid: "CA-retry-2", CallStatus: "completed" },
+    }),
+    config(runtime),
+  );
+  assertEquals(status.status, 200);
+  assertEquals((await status.json()).deferred, true);
+  assertEquals(runtime.retryOpen, true);
+  assertEquals(runtime.placed.length, 1);
+
+  runtime.recoverUnclassifiedTerminal();
+  assertEquals(runtime.retryOpen, true);
+
+  runtime.now += 91_000;
+  runtime.recoverUnclassifiedTerminal();
+  assertEquals(runtime.retryOpen, false);
+  assertEquals(runtime.placed.length, 1);
+  assertEquals(runtime.outcomes.includes("answered_no_ack"), true);
+});
+
+Deno.test("recovered voicemail retry requires a confirmed terminal Twilio status", async () => {
+  const { confirmPendingVoiceRecoveries } = await import("../functions/_shared/voice_recovery.ts");
+  const pending = [{ parent_slot: 1, attempt: 1, call_sid: "CA-missing", answered_by: "machine_start" }];
+
+  const confirmedAdmin = fakeRecoveryAdmin();
+  const confirmed = await confirmPendingVoiceRecoveries({
+    admin: confirmedAdmin as never,
+    nightId: "night-1",
+    pending,
+    lookupCallStatus: async () => "completed",
+  });
+  assertEquals(confirmed.length, 1);
+  assertEquals(confirmedAdmin.calls.includes("record_voice_terminal"), true);
+  assertEquals(confirmedAdmin.calls.includes("claim_voicemail_retry"), true);
+
+  const liveAdmin = fakeRecoveryAdmin();
+  const live = await confirmPendingVoiceRecoveries({
+    admin: liveAdmin as never,
+    nightId: "night-1",
+    pending,
+    lookupCallStatus: async () => "in-progress",
+  });
+  assertEquals(live, []);
+  assertEquals(liveAdmin.calls, []);
+
+  const failedAdmin = fakeRecoveryAdmin();
+  const failed = await confirmPendingVoiceRecoveries({
+    admin: failedAdmin as never,
+    nightId: "night-1",
+    pending,
+    lookupCallStatus: async () => null,
+  });
+  assertEquals(failed, []);
+  assertEquals(failedAdmin.calls, []);
+
+  const unknownAdmin = fakeRecoveryAdmin();
+  const unknown = await confirmPendingVoiceRecoveries({
+    admin: unknownAdmin as never,
+    nightId: "night-1",
+    pending,
+    lookupCallStatus: async () => "queued",
+  });
+  assertEquals(unknown, []);
+  assertEquals(unknownAdmin.calls, []);
+
+  const errorAdmin = fakeRecoveryAdmin();
+  const errored = await confirmPendingVoiceRecoveries({
+    admin: errorAdmin as never,
+    nightId: "night-1",
+    pending,
+    lookupCallStatus: async () => {
+      throw new Error("twilio lookup failed");
+    },
+  });
+  assertEquals(errored, []);
+  assertEquals(errorAdmin.calls, []);
+
+  const ringingAdmin = fakeRecoveryAdmin();
+  const ringing = await confirmPendingVoiceRecoveries({
+    admin: ringingAdmin as never,
+    nightId: "night-1",
+    pending,
+    lookupCallStatus: async () => "ringing",
+  });
+  assertEquals(ringing, []);
+  assertEquals(ringingAdmin.calls, []);
+});
+
+Deno.test("acknowledgement blocks the initial claim and aborts dispatch after claim", async () => {
+  const initial = new MemoryVoiceRuntime();
+  initial.acknowledged = true;
+  assertEquals(initial.begin("night-1", 1, 1).claimed, false);
+
+  const normal = new MemoryVoiceRuntime();
+  normal.recordInitialCall("night-1", "CA1");
+  await normal.recordAnswer({
+    nightId: "night-1",
+    parentSlot: 1,
+    attempt: 1,
+    callSid: "CA1",
+    answeredBy: "machine_start",
+  });
+  await normal.recordTerminal({
+    nightId: "night-1",
+    parentSlot: 1,
+    attempt: 1,
+    callSid: "CA1",
+    callStatus: "completed",
+  });
+  const claimed = await normal.claimRetry({
+    nightId: "night-1",
+    parentSlot: 1,
+    callSid: "CA1",
+    answeredBy: "machine_start",
+  });
+  assertEquals(claimed.retry, true);
+  normal.acknowledged = true;
+  const { dispatchClaimedRetry } = await import("../functions/_shared/voice_retry_dispatch.ts");
+  assertEquals(
+    await dispatchClaimedRetry({
+      runtime: normal,
+      nightId: "night-1",
+      parentSlot: 1,
+      nextAttempt: 2,
+      dispatchToken: claimed.dispatchToken ?? null,
+      originalCalledTo: claimed.calledTo ?? null,
+    }),
+    "acknowledged",
+  );
+  assertEquals(normal.placed, []);
+  assertEquals(normal.retryOpen, false);
+
+  const recovered = new MemoryVoiceRuntime();
+  recovered.recordInitialCall("night-1", "CA1");
+  await recovered.recordAnswer({
+    nightId: "night-1",
+    parentSlot: 1,
+    attempt: 1,
+    callSid: "CA1",
+    answeredBy: "machine_start",
+  });
+  await recovered.recordTerminal({
+    nightId: "night-1",
+    parentSlot: 1,
+    attempt: 1,
+    callSid: "CA1",
+    callStatus: "completed",
+  });
+  const recoveredClaim = await recovered.claimRetry({
+    nightId: "night-1",
+    parentSlot: 1,
+    callSid: "CA1",
+    answeredBy: "machine_start",
+  });
+  recovered.acknowledged = true;
+  assertEquals(
+    await dispatchClaimedRetry({
+      runtime: recovered,
+      nightId: "night-1",
+      parentSlot: 1,
+      nextAttempt: recoveredClaim.attempt ?? 2,
+      dispatchToken: recoveredClaim.dispatchToken ?? null,
+    }),
+    "acknowledged",
+  );
+  assertEquals(recovered.placed, []);
+});
+
+Deno.test("retry fails safely when the routed recipient no longer matches the original called number", async () => {
+  const runtime = new MemoryVoiceRuntime();
+  runtime.recordInitialCall("night-1", "CA1");
+  await handleTwilioVoice(
+    await signedRequest({
+      functionName: "twilio-voice",
+      query: "night_id=night-1&parent_slot=1&attempt=1",
+      params: { CallSid: "CA1", AnsweredBy: "machine_start" },
+    }),
+    config(runtime),
+  );
+  runtime.databasePhone = "+14155550999";
+  const status = await handleTwilioStatus(
+    await signedRequest({
+      functionName: "twilio-status",
+      query: "night_id=night-1&parent_slot=1&attempt=1",
+      params: { CallSid: "CA1", CallStatus: "completed", To: "+19995550199" },
+    }),
+    config(runtime),
+  );
+  assertEquals(status.status, 200);
+  assertEquals((await status.json()).reason, "recipient_changed");
+  assertEquals(runtime.placed, []);
+  assertEquals(runtime.retryOpen, false);
+});
+
+function fakeRecoveryAdmin() {
+  const calls: string[] = [];
+  return {
+    calls,
+    rpc(name: string) {
+      calls.push(name);
+      if (name === "record_voice_terminal") {
+        return Promise.resolve({ data: { ok: true }, error: null });
+      }
+      if (name === "claim_voicemail_retry") {
+        return Promise.resolve({
+          data: { retry: true, attempt: 2, dispatch_token: "token-2", called_to: "+14155550100" },
+          error: null,
+        });
+      }
+      return Promise.resolve({ data: { ok: true }, error: null });
+    },
+  };
+}

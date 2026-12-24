@@ -52,3 +52,27 @@ export async function placeVoiceCall(input: {
   }
   return json.sid as string;
 }
+
+export type CallStatusLookup = (callSid: string) => Promise<string | null>;
+
+export async function lookupTwilioCallStatus(callSid: string): Promise<string | null> {
+  const sid = Deno.env.get("TWILIO_ACCOUNT_SID");
+  const token = Deno.env.get("TWILIO_AUTH_TOKEN");
+  if (!sid || !token || !callSid) return null;
+  try {
+    const response = await fetch(
+      `https://api.twilio.com/2010-04-01/Accounts/${sid}/Calls/${encodeURIComponent(callSid)}.json`,
+      {
+        method: "GET",
+        headers: { Authorization: `Basic ${btoa(`${sid}:${token}`)}` },
+      },
+    );
+    if (!response.ok) return null;
+    const json = await response.json();
+    const status = typeof json?.status === "string" ? json.status.trim().toLowerCase() : "";
+    return status || null;
+  } catch (error) {
+    console.error("Twilio call status lookup failed", error);
+    return null;
+  }
+}

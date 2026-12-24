@@ -32,6 +32,7 @@ export type RetryClaimResult = {
   attempt?: number;
   reason: string;
   dispatchToken?: string | null;
+  calledTo?: string | null;
 };
 
 export interface VoiceCallRuntime {
@@ -82,6 +83,7 @@ export interface VoiceCallRuntime {
     parentSlot: 1 | 2;
     outcome: string;
   }): Promise<void>;
+  recipientMatches(nightId: string, parentSlot: 1 | 2, currentPhone: string): Promise<boolean>;
 }
 
 function readError(error: { message?: string } | null, label: string): never {
@@ -200,6 +202,7 @@ export function supabaseVoiceRuntime(admin: SupabaseClient = serviceClient()): V
         attempt: data?.attempt ? Number(data.attempt) : undefined,
         reason: String(data?.reason ?? "unknown"),
         dispatchToken: data?.dispatch_token ? String(data.dispatch_token) : null,
+        calledTo: data?.called_to ? String(data.called_to) : null,
       };
     },
     async isAcknowledged(nightId) {
@@ -251,6 +254,17 @@ export function supabaseVoiceRuntime(admin: SupabaseClient = serviceClient()): V
       if (escalation.data?.acknowledged_at && input.outcome !== "answered_acked") return;
       const written = await admin.from("escalations").upsert({ night_id: input.nightId, ...patch });
       if (written.error) readError(written.error, "outcome write");
+    },
+    async recipientMatches(nightId, parentSlot, currentPhone) {
+      const { data, error } = await admin.rpc("voice_retry_recipient_matches", {
+        p_night_id: nightId,
+        p_parent_slot: parentSlot,
+        p_current_phone: currentPhone,
+      });
+      if (error) {
+        throw new Error(error.message ?? "recipient match lookup failed");
+      }
+      return Boolean(data?.match);
     },
   };
 }

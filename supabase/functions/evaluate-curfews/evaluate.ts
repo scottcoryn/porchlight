@@ -13,8 +13,11 @@ import {
   type CaregiverRouteRecord,
 } from "../_shared/routing.ts";
 import { nightDateFor } from "../_shared/time.ts";
-import { placeVoiceCall } from "../_shared/twilio.ts";
-import { resolveWakeCallPhone } from "../_shared/wake_destination.ts";
+import { placeVoiceCall, type CallStatusLookup } from "../_shared/twilio.ts";
+import {
+  confirmPendingVoiceRecoveries,
+  placeRecoveredRetries,
+} from "../_shared/voice_recovery.ts";
 import type { NightStatus, ParentCallOutcome, TeenNightSnapshot } from "../_shared/types.ts";
 
 function requireRead<T>(
@@ -292,73 +295,11 @@ async function ensureNight(
   return inserted.data.id;
 }
 
-async function placeRecoveredRetries(
-  admin: SupabaseClient,
-  nightId: string,
-  retries: Array<{
-    parent_slot?: number;
-    attempt?: number;
-    dispatch_token?: string | null;
-  }>,
-) {
-  for (const retry of retries) {
-    const slot = retry.parent_slot === 2 ? 2 : 1;
-    const attempt = Number(retry.attempt ?? 0);
-    const token = retry.dispatch_token ? String(retry.dispatch_token) : null;
-    if (attempt < 2 || attempt > 3) continue;
-    let phone: string | null = null;
-    try {
-      phone = await resolveWakeCallPhone(admin, nightId, slot);
-    } catch (error) {
-      console.error("recovered retry destination lookup failed", error);
-      continue;
-    }
-    if (!phone) {
-      await admin.rpc("fail_voice_dispatch", {
-        p_night_id: nightId,
-        p_parent_slot: slot,
-        p_attempt: attempt,
-        p_dispatch_token: token,
-      });
-      continue;
-    }
-    let sid: string | null = null;
-    try {
-      sid = await placeVoiceCall({
-        to: phone,
-        nightId,
-        parentSlot: slot,
-        attempt,
-        machineDetection: true,
-      });
-    } catch {
-      sid = null;
-    }
-    if (!sid) {
-      await admin.rpc("fail_voice_dispatch", {
-        p_night_id: nightId,
-        p_parent_slot: slot,
-        p_attempt: attempt,
-        p_dispatch_token: token,
-      });
-      continue;
-    }
-    const bound = await admin.rpc("bind_voice_call_sid", {
-      p_night_id: nightId,
-      p_parent_slot: slot,
-      p_attempt: attempt,
-      p_call_sid: sid,
-    });
-    if (bound.error || bound.data?.ok === false) {
-      console.error("recovered retry CallSid bind failed", bound.error ?? bound.data);
-    }
-  }
-}
-
 export async function evaluateAndPersist(
   admin: SupabaseClient,
   teenId: string,
   now: Date,
+  deps?: { lookupCallStatus?: CallStatusLookup; placeCall?: typeof placeVoiceCall },
 ) {
   let loaded = await loadSnapshot(admin, teenId, now);
   if (!loaded) return null;
@@ -379,8 +320,23 @@ export async function evaluateAndPersist(
   if (work.error) {
     throw new Error(work.error.message ?? "voice call recovery failed");
   }
-  const recoveredRetries = Array.isArray(work.data?.retries) ? work.data.retries : [];
-  await placeRecoveredRetries(admin, nightId, recoveredRetries);
+  const pending = Array.isArray(work.data?.pending_confirmations) ? work.data.pending_confirmations : [];
+  const confirmedRetries = await confirmPendingVoiceRecoveries({
+    admin,
+    nightId,
+    pending,
+    lookupCallStatus: deps?.lookupCallStatus,
+  });
+  const recoveredRetries = [
+    ...(Array.isArray(work.data?.retries) ? work.data.retries : []),
+    ...confirmedRetries,
+  ];
+  await placeRecoveredRetries({
+    admin,
+    nightId,
+    retries: recoveredRetries,
+    placeCall: deps?.placeCall,
+  });
   const recovered = await loadSnapshot(admin, teenId, now);
   if (recovered) {
     loaded = recovered;
@@ -511,6 +467,7 @@ export async function evaluateAndPersist(
           p_night_id: nightId,
           p_parent_slot: slot,
           p_attempt: 1,
+          p_called_to: phone,
         });
         if (begun.error) {
           throw new Error(begun.error.message ?? "begin_voice_attempt failed");
@@ -518,34 +475,51 @@ export async function evaluateAndPersist(
         const claimed = Boolean(begun.data?.claimed);
         const dispatchToken = begun.data?.dispatch_token ? String(begun.data.dispatch_token) : null;
         if (claimed) {
-          try {
-            sid = await placeVoiceCall({
-              to: phone,
-              nightId,
-              parentSlot: slot,
-              attempt: 1,
-              machineDetection: true,
-            });
-          } catch {
-            sid = null;
-          }
-          if (sid) {
-            const bound = await admin.rpc("bind_voice_call_sid", {
-              p_night_id: nightId,
-              p_parent_slot: slot,
-              p_attempt: 1,
-              p_call_sid: sid,
-            });
-            if (bound.error || bound.data?.ok === false) {
-              console.error("initial CallSid bind failed", bound.error ?? bound.data);
-            }
-          } else {
+          const nightAck = requireRead(
+            await admin.from("nights").select("status").eq("id", nightId).maybeSingle(),
+            "pre-dispatch night acknowledgement lookup",
+          );
+          const escalationAck = requireRead(
+            await admin.from("escalations").select("acknowledged_at").eq("night_id", nightId).maybeSingle(),
+            "pre-dispatch escalation acknowledgement lookup",
+          );
+          if (nightAck?.status === "acknowledged" || escalationAck?.acknowledged_at) {
             await admin.rpc("fail_voice_dispatch", {
               p_night_id: nightId,
               p_parent_slot: slot,
               p_attempt: 1,
               p_dispatch_token: dispatchToken,
             });
+          } else {
+            try {
+              sid = await (deps?.placeCall ?? placeVoiceCall)({
+                to: phone,
+                nightId,
+                parentSlot: slot,
+                attempt: 1,
+                machineDetection: true,
+              });
+            } catch {
+              sid = null;
+            }
+            if (sid) {
+              const bound = await admin.rpc("bind_voice_call_sid", {
+                p_night_id: nightId,
+                p_parent_slot: slot,
+                p_attempt: 1,
+                p_call_sid: sid,
+              });
+              if (bound.error || bound.data?.ok === false) {
+                console.error("initial CallSid bind failed", bound.error ?? bound.data);
+              }
+            } else {
+              await admin.rpc("fail_voice_dispatch", {
+                p_night_id: nightId,
+                p_parent_slot: slot,
+                p_attempt: 1,
+                p_dispatch_token: dispatchToken,
+              });
+            }
           }
         }
       }

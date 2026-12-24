@@ -17,6 +17,8 @@ type Attempt = {
   dispatchStatus: "dispatching" | "placed" | "failed" | null;
   dispatchStartedAt: number | null;
   dispatchToken: string | null;
+  calledTo: string | null;
+  terminalAt: number | null;
 };
 
 export class MemoryVoiceRuntime implements VoiceCallRuntime {
@@ -33,9 +35,13 @@ export class MemoryVoiceRuntime implements VoiceCallRuntime {
   readError: string | null = null;
   private tokens = 0;
 
-  begin(nightId: string, parentSlot: 1 | 2, attempt: number) {
+  begin(nightId: string, parentSlot: 1 | 2, attempt: number, calledTo: string | null = this.databasePhone) {
+    if (this.acknowledged) {
+      return { claimed: false, dispatchToken: null, reason: "acknowledged" };
+    }
     const existing = this.row(nightId, parentSlot, attempt);
     if (existing) {
+      if (!existing.calledTo && calledTo) existing.calledTo = calledTo;
       return { claimed: false, dispatchToken: existing.dispatchToken };
     }
     const dispatchToken = `token-${++this.tokens}`;
@@ -50,6 +56,8 @@ export class MemoryVoiceRuntime implements VoiceCallRuntime {
       dispatchStatus: "dispatching",
       dispatchStartedAt: this.now,
       dispatchToken,
+      calledTo: attempt === 1 ? calledTo : this.row(nightId, parentSlot, 1)?.calledTo ?? calledTo,
+      terminalAt: null,
     });
     this.escalationAttempts = Math.max(this.escalationAttempts, attempt);
     if (attempt > 1) this.retryOpen = true;
@@ -123,7 +131,10 @@ export class MemoryVoiceRuntime implements VoiceCallRuntime {
     callStatus: string;
   }) {
     const row = this.findOrAttach(input);
-    if (!row.terminalStatus) row.terminalStatus = input.callStatus;
+    if (!row.terminalStatus) {
+      row.terminalStatus = input.callStatus;
+      row.terminalAt = this.now;
+    }
     return {
       ok: true,
       attempt: row.attempt,
@@ -179,7 +190,35 @@ export class MemoryVoiceRuntime implements VoiceCallRuntime {
       reason: "voicemail",
       attempt: row.attempt + 1,
       dispatchToken: next.dispatchToken,
+      calledTo: this.row(row.nightId, row.parentSlot, 1)?.calledTo ?? this.databasePhone,
     };
+  }
+
+  async recipientMatches(_nightId: string, parentSlot: 1 | 2, currentPhone: string) {
+    if (this.readError) throw new Error(this.readError);
+    const original = this.row(_nightId, parentSlot, 1)?.calledTo ?? null;
+    if (!original || original !== currentPhone.trim()) {
+      this.retryOpen = false;
+      if (!this.acknowledged) this.outcomes.push("failed");
+      return false;
+    }
+    return true;
+  }
+
+  recoverUnclassifiedTerminal() {
+    for (const row of this.attempts) {
+      if (
+        row.callSid &&
+        row.terminalAt != null &&
+        !row.answeredBy &&
+        !row.retryClaimed &&
+        this.now - row.terminalAt > 90_000
+      ) {
+        row.retryClaimed = true;
+        this.retryOpen = false;
+        if (!this.acknowledged && this.outcomes.length === 0) this.outcomes.push("answered_no_ack");
+      }
+    }
   }
 
   async isAcknowledged() {
