@@ -70,6 +70,15 @@ Deno.test("least-privilege migration revokes anon and grants only required acces
   assertStringIncludes(migration, "grant execute on function public.generate_invite_code() to service_role;");
 });
 
+Deno.test("family timezone update grant lets a parent patch only families.timezone", async () => {
+  const timezoneGrant = await Deno.readTextFile(
+    new URL("../migrations/20261224180000_family_timezone_update_grant.sql", import.meta.url),
+  );
+  assertStringIncludes(timezoneGrant, "grant update (timezone) on table public.families to authenticated;");
+  assertEquals(timezoneGrant.includes("grant update on table public.families to authenticated"), false);
+  assertEquals(timezoneGrant.includes("to anon"), false);
+});
+
 Deno.test("create-family authenticates the caller JWT and writes with the service role", () => {
   assertStringIncludes(createFamily, "requireUser(req)");
   assertStringIncludes(createFamily, "serviceClient()");

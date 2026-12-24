@@ -7,8 +7,8 @@ struct AddTeenView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var name = ""
-    @State private var weeknight = AddTeenView.date(from: "22:00")
-    @State private var weekend = AddTeenView.date(from: "23:30")
+    @State private var weeknight = Date()
+    @State private var weekend = Date()
     @State private var showShare = false
     @State private var errorText: String?
 
@@ -72,6 +72,7 @@ struct AddTeenView: View {
                 .padding(20)
             }
             .background(TwilightBackground())
+            .environment(\.timeZone, familyTimeZone)
             .navigationTitle("Add Teen")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -80,6 +81,10 @@ struct AddTeenView: View {
             }
             .sheet(isPresented: $showShare) {
                 ShareSheet(items: [shareText])
+            }
+            .onAppear {
+                weeknight = date(from: "22:00")
+                weekend = date(from: "23:30")
             }
         }
         .preferredColorScheme(.dark)
@@ -90,14 +95,22 @@ struct AddTeenView: View {
         return "Join our Porchlight family with invite code \(code)."
     }
 
+    private var familyTimeZone: TimeZone {
+        TimeZone(identifier: model.familyTimeZoneIdentifier) ?? .current
+    }
+
     private func clock(_ date: Date) -> String {
         let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = familyTimeZone
         formatter.dateFormat = "HH:mm"
         return formatter.string(from: date)
     }
 
-    private static func date(from clock: String) -> Date {
+    private func date(from clock: String) -> Date {
         let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = familyTimeZone
         formatter.dateFormat = "HH:mm"
         return formatter.date(from: clock) ?? Date()
     }

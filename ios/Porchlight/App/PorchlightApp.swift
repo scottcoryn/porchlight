@@ -4,6 +4,7 @@ import SwiftUI
 struct PorchlightApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @StateObject private var model = AppModel()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -14,6 +15,10 @@ struct PorchlightApp: App {
                 .task { await model.bootstrapLiveSession() }
                 .onOpenURL { url in
                     Task { await model.handleAuthCallback(url) }
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    guard phase == .active else { return }
+                    Task { await model.refreshFamilyIfNeeded() }
                 }
         }
     }

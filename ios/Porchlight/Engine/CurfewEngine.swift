@@ -56,10 +56,47 @@ enum CurfewEngine {
     static func curfewDate(nightDate: String, clock: String, timeZone: TimeZone, extraMinutes: Int) -> Date {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        let base = formatter.date(from: "\(nightDate) \(clock)") ?? Date()
+        let hour = Int(clock.prefix(2)) ?? 0
+        var civilDate = nightDate
+        if hour < 5, let start = formatter.date(from: "\(nightDate) 12:00") {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+            if let next = calendar.date(byAdding: .day, value: 1, to: start) {
+                let parts = calendar.dateComponents([.year, .month, .day], from: next)
+                civilDate = String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+            }
+        }
+        let base = formatter.date(from: "\(civilDate) \(String(clock.prefix(5)))") ?? Date()
         return base.addingTimeInterval(TimeInterval(extraMinutes * 60))
+    }
+
+    /// Format an instant in the family timezone. Adds the zone abbreviation when the device zone differs.
+    static func displayTime(
+        _ date: Date,
+        familyTimeZone: TimeZone,
+        deviceTimeZone: TimeZone = .current
+    ) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = familyTimeZone
+        formatter.dateFormat = "h:mm a"
+        let clock = formatter.string(from: date)
+        guard familyTimeZone.identifier != deviceTimeZone.identifier else { return clock }
+        let abbreviation = familyTimeZone.abbreviation(for: date) ?? familyTimeZone.identifier
+        return "\(clock) \(abbreviation)"
+    }
+
+    static func displayClock(
+        _ clock: String,
+        nightDate: String,
+        familyTimeZone: TimeZone,
+        deviceTimeZone: TimeZone = .current
+    ) -> String {
+        let date = curfewDate(nightDate: nightDate, clock: clock, timeZone: familyTimeZone, extraMinutes: 0)
+        return displayTime(date, familyTimeZone: familyTimeZone, deviceTimeZone: deviceTimeZone)
     }
 
     static func effectiveClock(teen: TeenProfile, nightDate: String, timeZone: TimeZone, overrideClock: String?) -> String {

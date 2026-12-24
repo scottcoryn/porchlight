@@ -81,27 +81,35 @@ export function parseHm(value: string): { hour: number; minute: number } {
   return { hour, minute };
 }
 
-/** Convert a local civil time in `timeZone` to a UTC Date. */
+function addCalendarDays(nightDate: string, days: number): string {
+  const [year, month, day] = nightDate.split("-").map(Number);
+  const shifted = new Date(Date.UTC(year, month - 1, day + days));
+  return isoDate(shifted.getUTCFullYear(), shifted.getUTCMonth() + 1, shifted.getUTCDate());
+}
+
+/**
+ * Convert a family-local curfew clock on `nightDate` to UTC.
+ * Clocks before 5:00 AM belong to the next calendar morning, matching the night-date rollover.
+ * Offset is resolved with the IANA zone for that wall time, including DST boundaries.
+ */
 export function zonedLocalToUtc(
   nightDate: string,
   hm: string,
   timeZone: string,
 ): Date {
   const { hour, minute } = parseHm(hm);
-  const [year, month, day] = nightDate.split("-").map(Number);
-  const utcGuess = Date.UTC(year, month - 1, day, hour, minute, 0);
-  const guess = new Date(utcGuess);
-  const parts = zonedParts(guess, timeZone);
-  const asUtc = Date.UTC(
-    parts.year,
-    parts.month - 1,
-    parts.day,
-    parts.hour,
-    parts.minute,
-    parts.second,
-  );
-  const offset = asUtc - guess.getTime();
-  return new Date(utcGuess - offset);
+  const civilDate = hour < 5 ? addCalendarDays(nightDate, 1) : nightDate;
+  const [year, month, day] = civilDate.split("-").map(Number);
+  const wanted = Date.UTC(year, month - 1, day, hour, minute, 0);
+  let utc = wanted;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const parts = zonedParts(new Date(utc), timeZone);
+    const seen = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+    const delta = wanted - seen;
+    if (delta === 0) return new Date(utc);
+    utc += delta;
+  }
+  return new Date(utc);
 }
 
 export function addMinutes(date: Date, minutes: number): Date {

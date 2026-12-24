@@ -57,6 +57,16 @@ enum DefaultHomePersistence {
     }
 }
 
+enum ParentRefreshPolicy {
+    static let debounceSeconds: TimeInterval = 2
+
+    static func shouldRefresh(lastRefresh: Date?, now: Date, force: Bool) -> Bool {
+        if force { return true }
+        guard let lastRefresh else { return true }
+        return now.timeIntervalSince(lastRefresh) >= debounceSeconds
+    }
+}
+
 enum LiveActivityFeedback {
     static let noTeen = "Add a teen first to start a curfew Live Activity."
     static let disabled = "Live Activities are turned off. Enable them for Porchlight in iOS Settings."

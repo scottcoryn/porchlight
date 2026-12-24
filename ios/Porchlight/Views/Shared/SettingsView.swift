@@ -129,6 +129,17 @@ struct SettingsView: View {
                         labeled("Invite code", family.inviteCode)
                         labeled("Role", model.activeRole.title)
                         labeled("Teens", "\(model.parentTeens.count)")
+                        labeled("Time zone", family.timezone)
+                        if model.activeRole == .parent, family.timezone != TimeZone.current.identifier {
+                            Button("Use this iPhone’s time zone") {
+                                Task { await model.saveFamilyTimezone(TimeZone.current.identifier) }
+                            }
+                            .font(Theme.buttonFont)
+                            .foregroundStyle(Theme.accentAmber)
+                            Text("Curfews use the family time zone. Update it if this family was created in a different zone or has moved.")
+                                .font(Theme.captionFont)
+                                .foregroundStyle(Theme.textSecondary)
+                        }
                     }
                 }
 

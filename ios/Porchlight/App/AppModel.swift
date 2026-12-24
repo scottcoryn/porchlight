@@ -88,6 +88,10 @@ final class AppModel: ObservableObject {
 
     var activeFamily: FamilySnapshot? { demoMode ? demo.family : family }
     var activeRole: FamilyRole { demoMode ? demo.role : (role ?? .parent) }
+    var familyTimeZoneIdentifier: String {
+        activeFamily?.timezone ?? TimeZone.current.identifier
+    }
+    private var lastFamilyRefreshAt: Date?
 
     var parentTeens: [TeenProfile] {
         activeFamily?.teens ?? []
@@ -471,8 +475,16 @@ final class AppModel: ObservableObject {
         familyBootstrap = .loaded
     }
 
+    func refreshFamilyIfNeeded(force: Bool = false) async {
+        if !ParentRefreshPolicy.shouldRefresh(lastRefresh: lastFamilyRefreshAt, now: Date(), force: force) {
+            return
+        }
+        await refreshFamily()
+    }
+
     func refreshFamily() async {
         guard !demoMode, let userId = SessionStore.userId else { return }
+        lastFamilyRefreshAt = Date()
         if family == nil {
             familyBootstrap = .loading
         }
@@ -610,6 +622,28 @@ final class AppModel: ObservableObject {
                     "weeknight_curfew": weeknight,
                     "weekend_curfew": weekend
                 ]
+            )
+            await refreshFamily()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func saveFamilyTimezone(_ identifier: String) async {
+        guard TimeZone(identifier: identifier) != nil else {
+            errorMessage = "That time zone is not valid."
+            return
+        }
+        if demoMode {
+            demo.family.timezone = identifier
+            family = demo.family
+            return
+        }
+        guard activeRole == .parent, let familyId = family?.id.uuidString else { return }
+        do {
+            try await APIClient.shared.restPatch(
+                "families?id=eq.\(familyId)",
+                body: ["timezone": identifier]
             )
             await refreshFamily()
         } catch {
@@ -904,7 +938,7 @@ final class AppModel: ObservableObject {
         liveActivity.start(
             familyName: activeFamily?.name ?? "Porchlight",
             teenName: teen.displayName,
-            curfewClock: state.map { DemoStore.timeString($0.night.effectiveCurfew) } ?? "—",
+            curfewClock: state.map { DemoStore.timeString($0.night.effectiveCurfew, timeZoneIdentifier: familyTimeZoneIdentifier) } ?? "—",
             countdown: state.map { CurfewEngine.countdownText(until: $0.night.effectiveCurfew, now: now) } ?? "—",
             homeLabel: destination?.label ?? "Home",
             status: liveActivityStatus(for: teen.id)
@@ -920,7 +954,7 @@ final class AppModel: ObservableObject {
         let now = demoMode ? demo.now : Date()
         await liveActivity.update(
             teenName: teen.displayName,
-            curfewClock: state.map { DemoStore.timeString($0.night.effectiveCurfew) } ?? "—",
+            curfewClock: state.map { DemoStore.timeString($0.night.effectiveCurfew, timeZoneIdentifier: familyTimeZoneIdentifier) } ?? "—",
             countdown: state.map { CurfewEngine.countdownText(until: $0.night.effectiveCurfew, now: now) } ?? "—",
             homeLabel: destination?.label ?? "Home",
             status: liveActivityStatus(for: teen.id)

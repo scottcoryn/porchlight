@@ -105,6 +105,82 @@ final class CurfewEngineTests: XCTestCase {
         XCTAssertNil(LiveActivityFeedback.startBlockReason(teenCount: 1, activitiesEnabled: true))
     }
 
+    func testIndianapolisCurfewInstantMatchesWallClockInWinterAndSummer() {
+        let zone = TimeZone(identifier: "America/Indianapolis")!
+        let winter = CurfewEngine.curfewDate(nightDate: "2026-12-24", clock: "22:00", timeZone: zone, extraMinutes: 0)
+        let summer = CurfewEngine.curfewDate(nightDate: "2026-07-15", clock: "22:00", timeZone: zone, extraMinutes: 0)
+        XCTAssertEqual(iso(winter), "2026-12-25T03:00:00Z")
+        XCTAssertEqual(iso(summer), "2026-07-16T02:00:00Z")
+    }
+
+    func testCurfewDeadlineUsesFamilyTimezoneWhenDeviceTimezoneDiffers() {
+        let family = TimeZone(identifier: "America/Indianapolis")!
+        let device = TimeZone(identifier: "America/Los_Angeles")!
+        let deadline = CurfewEngine.curfewDate(nightDate: "2026-12-24", clock: "22:00", timeZone: family, extraMinutes: 0)
+        XCTAssertEqual(iso(deadline), "2026-12-25T03:00:00Z")
+        XCTAssertEqual(
+            CurfewEngine.displayTime(deadline, familyTimeZone: family, deviceTimeZone: family),
+            "10:00 PM"
+        )
+        let travelingLabel = CurfewEngine.displayTime(deadline, familyTimeZone: family, deviceTimeZone: device)
+        XCTAssertTrue(travelingLabel.hasPrefix("10:00 PM"))
+        XCTAssertNotEqual(travelingLabel, "10:00 PM")
+        XCTAssertFalse(travelingLabel.contains("7:00 PM"))
+        let pacificLabel = CurfewEngine.displayTime(deadline, familyTimeZone: device, deviceTimeZone: device)
+        XCTAssertEqual(pacificLabel, "7:00 PM")
+    }
+
+    func testDisplayedCurfewAndCountdownAgreeAtElevenTwentyNineIndianapolis() {
+        let family = TimeZone(identifier: "America/Indianapolis")!
+        let deadline = CurfewEngine.curfewDate(nightDate: "2026-12-24", clock: "22:00", timeZone: family, extraMinutes: 0)
+        let now = isoDate("2026-12-24T16:29:00Z")
+        XCTAssertEqual(CurfewEngine.displayTime(deadline, familyTimeZone: family, deviceTimeZone: family), "10:00 PM")
+        XCTAssertEqual(CurfewEngine.countdownText(until: deadline, now: now), "10h 31m")
+        XCTAssertEqual(deadline.timeIntervalSince(now), 10 * 3600 + 31 * 60)
+    }
+
+    func testDSTSpringForwardAndFallBackKeepTenPmWallClock() {
+        let zone = TimeZone(identifier: "America/New_York")!
+        let spring = CurfewEngine.curfewDate(nightDate: "2026-03-08", clock: "22:00", timeZone: zone, extraMinutes: 0)
+        let fall = CurfewEngine.curfewDate(nightDate: "2026-11-01", clock: "22:00", timeZone: zone, extraMinutes: 0)
+        XCTAssertEqual(iso(spring), "2026-03-09T02:00:00Z")
+        XCTAssertEqual(iso(fall), "2026-11-02T03:00:00Z")
+        XCTAssertEqual(CurfewEngine.displayTime(spring, familyTimeZone: zone, deviceTimeZone: zone), "10:00 PM")
+        XCTAssertEqual(CurfewEngine.displayTime(fall, familyTimeZone: zone, deviceTimeZone: zone), "10:00 PM")
+    }
+
+    func testMidnightCurfewBelongsToTheNextMorningAndDoesNotFlashRawClock() {
+        let zone = TimeZone(identifier: "America/Indianapolis")!
+        let midnight = CurfewEngine.curfewDate(nightDate: "2026-12-23", clock: "00:30", timeZone: zone, extraMinutes: 0)
+        let evening = CurfewEngine.curfewDate(nightDate: "2026-12-23", clock: "22:00", timeZone: zone, extraMinutes: 0)
+        XCTAssertEqual(iso(midnight), "2026-12-24T05:30:00Z")
+        XCTAssertEqual(iso(evening), "2026-12-24T03:00:00Z")
+        let label = CurfewEngine.displayClock("22:00", nightDate: "2026-12-23", familyTimeZone: zone, deviceTimeZone: zone)
+        XCTAssertEqual(label, "10:00 PM")
+        XCTAssertNotEqual(label, "22:00")
+    }
+
+    func testPhoenixAndUTCCurfewsDoNotShiftWithDST() {
+        let phoenix = TimeZone(identifier: "America/Phoenix")!
+        let utc = TimeZone(identifier: "UTC")!
+        XCTAssertEqual(
+            iso(CurfewEngine.curfewDate(nightDate: "2026-07-15", clock: "22:00", timeZone: phoenix, extraMinutes: 0)),
+            "2026-07-16T05:00:00Z"
+        )
+        XCTAssertEqual(
+            iso(CurfewEngine.curfewDate(nightDate: "2026-12-24", clock: "22:00", timeZone: utc, extraMinutes: 0)),
+            "2026-12-24T22:00:00Z"
+        )
+    }
+
+    func testParentRefreshDebouncesUnlessForced() {
+        let now = Date()
+        XCTAssertTrue(ParentRefreshPolicy.shouldRefresh(lastRefresh: nil, now: now, force: false))
+        XCTAssertFalse(ParentRefreshPolicy.shouldRefresh(lastRefresh: now, now: now.addingTimeInterval(1), force: false))
+        XCTAssertTrue(ParentRefreshPolicy.shouldRefresh(lastRefresh: now, now: now.addingTimeInterval(1), force: true))
+        XCTAssertTrue(ParentRefreshPolicy.shouldRefresh(lastRefresh: now, now: now.addingTimeInterval(2), force: false))
+    }
+
     func testHomeGeofenceUsesConfiguredRadius() {
         let home = Coordinate(lat: 37.7749, lng: -122.4194)
         let sample = HeartbeatSample(
@@ -117,5 +193,15 @@ final class CurfewEngineTests: XCTestCase {
             locationEnabled: true
         )
         XCTAssertTrue(CurfewEngine.isHome(sample: sample, home: home, radius: 150))
+    }
+
+    private func iso(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.string(from: date)
+    }
+
+    private func isoDate(_ value: String) -> Date {
+        ISO8601DateFormatter().date(from: value) ?? Date.distantPast
     }
 }

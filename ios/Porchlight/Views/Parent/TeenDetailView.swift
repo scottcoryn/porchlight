@@ -143,6 +143,7 @@ struct TeenDetailView: View {
             .onChange(of: parent1Id) { _, _ in autosaveRoute() }
             .onChange(of: parent2Id) { _, _ in autosaveRoute() }
         }
+        .environment(\.timeZone, TimeZone(identifier: model.familyTimeZoneIdentifier) ?? .current)
         .preferredColorScheme(.dark)
     }
 
@@ -164,7 +165,7 @@ struct TeenDetailView: View {
 
     private var currentCurfewLabel: String {
         if let curfew = model.teenState(for: teenId)?.night.effectiveCurfew {
-            return DemoStore.timeString(curfew)
+            return DemoStore.timeString(curfew, timeZoneIdentifier: model.familyTimeZoneIdentifier)
         }
         return "—"
     }
@@ -247,8 +248,9 @@ struct TeenDetailView: View {
 
     private func clock(_ date: Date) -> String {
         let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "HH:mm"
-        formatter.timeZone = TimeZone(identifier: model.activeFamily?.timezone ?? "America/Los_Angeles")
+        formatter.timeZone = TimeZone(identifier: model.familyTimeZoneIdentifier) ?? .current
         return formatter.string(from: date)
     }
 }

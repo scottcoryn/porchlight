@@ -102,6 +102,7 @@ struct CurfewSettingsView: View {
                 .padding(.bottom, 104)
             }
             .background(TwilightBackground())
+            .environment(\.timeZone, familyTimeZone)
             .navigationTitle("Curfew")
             .overlay(alignment: .top) {
                 if showSaved {
@@ -222,14 +223,22 @@ struct CurfewSettingsView: View {
         }
     }
 
+    private var familyTimeZone: TimeZone {
+        TimeZone(identifier: model.familyTimeZoneIdentifier) ?? .current
+    }
+
     private func clock(_ date: Date) -> String {
         let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = familyTimeZone
         formatter.dateFormat = "HH:mm"
         return formatter.string(from: date)
     }
 
     private func date(from clock: String) -> Date {
         let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = familyTimeZone
         formatter.dateFormat = "HH:mm"
         return formatter.date(from: String(clock.prefix(5))) ?? Date()
     }

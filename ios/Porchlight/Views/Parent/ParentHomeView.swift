@@ -27,6 +27,10 @@ struct ParentHomeView: View {
             if model.demoMode { demo.evaluate() }
             Task { await model.maybeAutoStartLiveActivity() }
         }
+        .onChange(of: model.parentTab) { _, tab in
+            guard tab == 0 else { return }
+            Task { await model.refreshFamilyIfNeeded() }
+        }
     }
 
     private var parentAmbientTint: Color {
@@ -153,7 +157,7 @@ struct SleepReportView: View {
 
     private var morningDetail: String {
         if hero.kind == .allSafe, let last = rows.compactMap(\.arrivedAt).max() {
-            return "Last arrival \(DemoStore.timeString(last)) · No calls needed"
+            return "Last arrival \(DemoStore.timeString(last, timeZoneIdentifier: model.familyTimeZoneIdentifier)) · No calls needed"
         }
         if !allTeensArrived {
             let arrived = rows.filter { $0.arrivedAt != nil }.count
@@ -194,7 +198,7 @@ struct SleepReportView: View {
                     .layoutPriority(1)
                     Spacer(minLength: 8)
                     if let arrived = row.arrivedAt {
-                        Text(DemoStore.timeString(arrived))
+                        Text(DemoStore.timeString(arrived, timeZoneIdentifier: model.familyTimeZoneIdentifier))
                             .font(.system(.subheadline, design: .rounded, weight: .semibold))
                             .foregroundStyle(Theme.textPrimary)
                             .monospacedDigit()
@@ -333,8 +337,14 @@ struct TonightParentView: View {
             }
             .background(TwilightCanvas())
             .toolbar(.hidden, for: .navigationBar)
+            .refreshable {
+                await model.refreshFamilyIfNeeded(force: true)
+            }
             .onAppear {
-                Task { await model.maybeAutoStartLiveActivity() }
+                Task {
+                    await model.refreshFamilyIfNeeded()
+                    await model.maybeAutoStartLiveActivity()
+                }
             }
             .sheet(isPresented: $showAddTeen) { AddTeenView() }
             .sheet(isPresented: Binding(
@@ -557,7 +567,7 @@ struct TonightParentView: View {
         if model.isTeenHome(teen.id) || (model.teenState(for: teen.id)?.night.status.isArrivedHome ?? false) {
             return "\(teen.displayName) is home"
         }
-        return "\(DemoStore.timeString(curfew)) curfew"
+        return "\(DemoStore.timeString(curfew, timeZoneIdentifier: model.familyTimeZoneIdentifier)) curfew"
     }
 
     private var teenStatusCard: some View {
@@ -766,11 +776,15 @@ struct TonightParentView: View {
         if status == .leftAfterArrival { return "Left home!" }
         if status.isArrivedHome || model.isTeenHome(teen.id) {
             if let arrived = night?.arrivedAt {
-                return "Arrived \(DemoStore.timeString(arrived))"
+                return "Arrived \(DemoStore.timeString(arrived, timeZoneIdentifier: model.familyTimeZoneIdentifier))"
             }
             return "Home safe"
         }
-        guard let curfew = night?.effectiveCurfew else { return teen.weeknightCurfew }
+        guard let curfew = night?.effectiveCurfew else {
+            let zone = TimeZone(identifier: model.familyTimeZoneIdentifier) ?? .current
+            let nightDate = CurfewEngine.nightDate(now: tonightNow, timeZone: zone)
+            return CurfewEngine.displayClock(teen.weeknightCurfew, nightDate: nightDate, familyTimeZone: zone)
+        }
         let remaining = curfew.timeIntervalSince(tonightNow)
         if remaining < 0 {
             let past = max(1, Int((-remaining) / 60))
@@ -781,7 +795,7 @@ struct TonightParentView: View {
             }
             return "\(past)m past curfew"
         }
-        return "\(DemoStore.timeString(curfew)) · in \(shortCountdown(remaining))"
+        return "\(DemoStore.timeString(curfew, timeZoneIdentifier: model.familyTimeZoneIdentifier)) · in \(shortCountdown(remaining))"
     }
 
     private func shortCountdown(_ remaining: TimeInterval) -> String {

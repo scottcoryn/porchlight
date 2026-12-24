@@ -496,7 +496,7 @@ final class DemoStore: ObservableObject {
                 state.night.quietArrival = true
                 state.night.status = now <= state.night.effectiveCurfew ? .arrivedOnTime : .arrivedDuringGrace
                 bumpStreak(teenId: teenId)
-                events.insert("\(teen.displayName) arrived quietly at \(dest.label) at \(Self.timeString(now)).", at: 0)
+                events.insert("\(teen.displayName) arrived quietly at \(dest.label) at \(Self.timeString(now, timeZoneIdentifier: family.timezone)).", at: 0)
             } else {
                 state.night.quietArrival = false
                 state.night.status = .arrivedLate
@@ -693,11 +693,9 @@ final class DemoStore: ObservableObject {
         ISO8601DateFormatter().date(from: value) ?? Date()
     }
 
-    static func timeString(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.timeStyle = .short
-        formatter.timeZone = TimeZone(identifier: "America/Los_Angeles")
-        return formatter.string(from: date)
+    static func timeString(_ date: Date, timeZoneIdentifier: String = "America/Los_Angeles") -> String {
+        let zone = TimeZone(identifier: timeZoneIdentifier) ?? TimeZone(identifier: "America/Los_Angeles")!
+        return CurfewEngine.displayTime(date, familyTimeZone: zone)
     }
 
     static func clockString(_ clock: String) -> String {

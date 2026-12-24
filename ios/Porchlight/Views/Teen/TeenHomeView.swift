@@ -115,6 +115,12 @@ struct TeenHomeView: View {
                 .padding(20)
             }
             .background(Color(hex: 0xF9F7F3).ignoresSafeArea())
+            .refreshable {
+                await model.refreshFamilyIfNeeded(force: true)
+            }
+            .onAppear {
+                Task { await model.refreshFamilyIfNeeded() }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink("Settings") { SettingsView() }
@@ -162,7 +168,7 @@ struct TeenHomeView: View {
 
     private var curfewClock: String {
         guard let curfew = previewState?.night.effectiveCurfew else { return "Curfew" }
-        return DemoStore.timeString(curfew)
+        return DemoStore.timeString(curfew, timeZoneIdentifier: model.familyTimeZoneIdentifier)
     }
 
     private var streak: Int {
