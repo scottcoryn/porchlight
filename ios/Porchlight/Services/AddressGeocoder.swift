@@ -137,20 +137,46 @@ enum AddressGeocoder {
         return String(raw[range])
     }
 
-    /// City and state for a US ZIP. Failures return nil so the form stays editable.
-    static func cityState(forZip zip: String) async -> (city: String, state: String)? {
-        guard zip.count == 5, zip.allSatisfy(\.isNumber) else { return nil }
+    /// US ZIP codes run from 00501 through 99950.
+    static func isValidUSZip(_ zip: String) -> Bool {
+        guard zip.count == 5, zip.allSatisfy(\.isNumber), let value = Int(zip) else { return false }
+        return (501...99950).contains(value)
+    }
+
+    static func leadingFivePostalDigits(_ postalCode: String?) -> String? {
+        let digits = (postalCode ?? "").filter(\.isNumber)
+        guard digits.count >= 5 else { return nil }
+        return String(digits.prefix(5))
+    }
+
+    enum ZipPlaceLookup {
+        case found(city: String, state: String)
+        case rejected
+        case failed
+    }
+
+    /// City and state only when a returned placemark is in the US and its postal code matches `zip`.
+    static func cityState(forZip zip: String) async -> ZipPlaceLookup {
+        guard isValidUSZip(zip) else { return .rejected }
         let placemarks: [CLPlacemark]
         do {
             placemarks = try await CLGeocoder().geocodeAddressString("\(zip), USA")
         } catch {
-            return nil
+            return .failed
         }
-        guard let placemark = placemarks.first else { return nil }
+        guard let placemark = placemarks.first(where: { exactUSZipMatch($0, zip: zip) }) else {
+            return .rejected
+        }
         let city = trimmed(placemark.locality)
         let state = trimmed(placemark.administrativeArea)
-        if city.isEmpty && state.isEmpty { return nil }
-        return (city, state)
+        if city.isEmpty && state.isEmpty { return .rejected }
+        return .found(city: city, state: state)
+    }
+
+    private static func exactUSZipMatch(_ placemark: CLPlacemark, zip: String) -> Bool {
+        let country = placemark.isoCountryCode?.uppercased() ?? ""
+        guard country == "US" || country == "USA" else { return false }
+        return leadingFivePostalDigits(placemark.postalCode) == zip
     }
 
     static func isStreetLevel(_ placemark: CLPlacemark) -> Bool {

@@ -13,25 +13,25 @@ struct StructuredAddressFields: View {
             TextField("Street address", text: $address.street)
                 .textInputAutocapitalization(.words)
                 .twilightGlassField()
-            TextField("City", text: $address.city)
-                .textInputAutocapitalization(.words)
+            TextField("ZIP", text: $address.zip)
+                .keyboardType(.numbersAndPunctuation)
                 .twilightGlassField()
+                .overlay(alignment: .trailing) {
+                    if lookingUpZip {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .tint(Theme.accentAmber)
+                            .padding(.trailing, 12)
+                            .accessibilityLabel("Looking up ZIP code")
+                    }
+                }
             HStack(spacing: 12) {
+                TextField("City", text: $address.city)
+                    .textInputAutocapitalization(.words)
+                    .twilightGlassField()
                 TextField("State", text: $address.state)
                     .textInputAutocapitalization(.characters)
                     .twilightGlassField()
-                TextField("ZIP", text: $address.zip)
-                    .keyboardType(.numbersAndPunctuation)
-                    .twilightGlassField()
-                    .overlay(alignment: .trailing) {
-                        if lookingUpZip {
-                            ProgressView()
-                                .controlSize(.mini)
-                                .tint(Theme.accentAmber)
-                                .padding(.trailing, 12)
-                                .accessibilityLabel("Looking up ZIP code")
-                        }
-                    }
             }
         }
         .onAppear {
@@ -52,36 +52,63 @@ struct StructuredAddressFields: View {
             lookingUpZip = false
             return
         }
-        lookingUpZip = true
         lookupID += 1
         let id = lookupID
+        if !AddressGeocoder.isValidUSZip(zip) {
+            lookingUpZip = false
+            clearStaleAutofill()
+            return
+        }
+        lookingUpZip = true
         lookupTask = Task {
             try? await Task.sleep(nanoseconds: 280_000_000)
             guard !Task.isCancelled, id == lookupID else { return }
-            let place = await AddressGeocoder.cityState(forZip: zip)
+            let result = await AddressGeocoder.cityState(forZip: zip)
             guard !Task.isCancelled, id == lookupID else { return }
             guard AddressGeocoder.fiveDigitZip(from: address.zip) == zip else { return }
             lookingUpZip = false
-            guard let place else { return }
-            applyAutofill(place)
+            switch result {
+            case .found(let city, let state):
+                applyAutofill(city: city, state: state)
+            case .rejected:
+                clearStaleAutofill()
+            case .failed:
+                break
+            }
         }
     }
 
-    private func applyAutofill(_ place: (city: String, state: String)) {
-        if !place.city.isEmpty, shouldReplace(address.city, lastAutofill: lastAutofilledCity) {
-            address.city = place.city
-            lastAutofilledCity = place.city
+    private func applyAutofill(city: String, state: String) {
+        if !city.isEmpty, shouldReplace(address.city, lastAutofill: lastAutofilledCity) {
+            address.city = city
+            lastAutofilledCity = city
         }
-        if !place.state.isEmpty, shouldReplace(address.state, lastAutofill: lastAutofilledState) {
-            address.state = place.state
-            lastAutofilledState = place.state
+        if !state.isEmpty, shouldReplace(address.state, lastAutofill: lastAutofilledState) {
+            address.state = state
+            lastAutofilledState = state
+        }
+    }
+
+    private func clearStaleAutofill() {
+        if matchesLastAutofill(address.city, lastAutofill: lastAutofilledCity) {
+            address.city = ""
+            lastAutofilledCity = ""
+        }
+        if matchesLastAutofill(address.state, lastAutofill: lastAutofilledState) {
+            address.state = ""
+            lastAutofilledState = ""
         }
     }
 
     private func shouldReplace(_ current: String, lastAutofill: String) -> Bool {
         let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return true }
-        guard !lastAutofill.isEmpty else { return false }
+        return matchesLastAutofill(current, lastAutofill: lastAutofill)
+    }
+
+    private func matchesLastAutofill(_ current: String, lastAutofill: String) -> Bool {
+        let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !lastAutofill.isEmpty else { return false }
         return trimmed.caseInsensitiveCompare(lastAutofill) == .orderedSame
     }
 }
