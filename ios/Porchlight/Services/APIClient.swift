@@ -156,6 +156,21 @@ final class APIClient {
         }
     }
 
+    func restRpc(_ name: String, body: [String: Any]) async throws -> [String: Any] {
+        var request = URLRequest(url: Self.supabaseURL("rest/v1/rpc/\(name)"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(AppConfig.supabaseAnonKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(SessionStore.accessToken ?? AppConfig.supabaseAnonKey)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
+            throw APIError.message(Self.restErrorMessage(from: data, fallback: "Could not save wake-up phone"))
+        }
+        return json
+    }
+
     func restPatch(_ path: String, body: [String: Any]) async throws {
         var request = URLRequest(url: Self.supabaseURL("rest/v1/\(path)"))
         request.httpMethod = "PATCH"

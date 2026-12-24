@@ -79,16 +79,32 @@ Deno.test("family timezone update grant lets a parent patch only families.timezo
   assertEquals(timezoneGrant.includes("to anon"), false);
 });
 
-Deno.test("wake-up phone grants let a parent update profile and caregiver phones", async () => {
-  const phoneGrant = await Deno.readTextFile(
-    new URL("../migrations/20261224190000_wakeup_phone_write_grants.sql", import.meta.url),
+Deno.test("wake-up phone RPC is caller-scoped and adds no table grants", async () => {
+  const migration = await Deno.readTextFile(
+    new URL("../migrations/20261224190000_set_own_wakeup_phone_rpc.sql", import.meta.url),
   );
-  assertStringIncludes(phoneGrant, "grant update (phone_e164) on table public.profiles to authenticated;");
-  assertStringIncludes(phoneGrant, "grant insert on table public.caregivers to authenticated;");
-  assertStringIncludes(phoneGrant, "grant update (phone_e164) on table public.caregivers to authenticated;");
-  assertEquals(phoneGrant.includes("grant update on table public.profiles to authenticated"), false);
-  assertEquals(phoneGrant.includes("grant update on table public.caregivers to authenticated"), false);
-  assertEquals(phoneGrant.includes("to anon"), false);
+  assertStringIncludes(migration, "security definer");
+  assertStringIncludes(migration, "set search_path = public, pg_temp");
+  assertStringIncludes(migration, "v_uid uuid := auth.uid()");
+  assertStringIncludes(migration, "if v_uid is null then");
+  assertStringIncludes(migration, "v_phone !~ '^\\+[1-9][0-9]{7,14}$'");
+  assertStringIncludes(migration, "role = 'parent'");
+  assertStringIncludes(migration, "where family_id = v_family_id");
+  assertStringIncludes(migration, "and user_id = v_uid");
+  assertStringIncludes(migration, "pg_advisory_xact_lock(hashtextextended(v_uid::text, 1))");
+  assertStringIncludes(
+    migration,
+    "revoke all on function public.set_own_wakeup_phone(text) from public, anon, authenticated;",
+  );
+  assertStringIncludes(
+    migration,
+    "grant execute on function public.set_own_wakeup_phone(text) to authenticated;",
+  );
+  assertEquals(migration.includes("grant insert"), false);
+  assertEquals(migration.includes("grant update"), false);
+  assertEquals(migration.includes("on table public.profiles to authenticated"), false);
+  assertEquals(migration.includes("on table public.caregivers to authenticated"), false);
+  assertEquals(migration.includes("p_user_id"), false);
 });
 
 Deno.test("create-family authenticates the caller JWT and writes with the service role", () => {

@@ -54,29 +54,26 @@ final class CurfewEngineTests: XCTestCase {
         XCTAssertEqual(WakeUpPhoneHydration.destinationCaption(""), "No wake-up phone saved yet")
         XCTAssertEqual(WakeUpPhoneHydration.destinationCaption("+14155550100"), "Calls will dial +14155550100")
 
-        let saved = WakeUpPhoneSaveResult.outcome(
-            normalizedPhone: "+14155550100",
-            profileError: nil,
-            caregiverError: nil
+        XCTAssertEqual(WakeUpPhoneSaveResult.rpcName, "set_own_wakeup_phone")
+        XCTAssertEqual(
+            WakeUpPhoneSaveResult.rpcBody(normalizedPhone: "+14155550100"),
+            ["p_phone_e164": "+14155550100"]
         )
+        XCTAssertEqual(
+            APIClient.supabaseURL("rest/v1/rpc/\(WakeUpPhoneSaveResult.rpcName)").absoluteString.contains("rpc/set_own_wakeup_phone"),
+            true
+        )
+
+        let saved = WakeUpPhoneSaveResult.outcome(normalizedPhone: "+14155550100", rpcError: nil)
         XCTAssertTrue(saved.didSave)
         XCTAssertEqual(saved.message, "Wake-up phone saved. Calls will dial +14155550100.")
 
-        let profileFailed = WakeUpPhoneSaveResult.outcome(
+        let failed = WakeUpPhoneSaveResult.outcome(
             normalizedPhone: "+14155550100",
-            profileError: "permission denied for table profiles",
-            caregiverError: nil
+            rpcError: "Only a parent can save a wake-up phone"
         )
-        XCTAssertFalse(profileFailed.didSave)
-        XCTAssertEqual(profileFailed.message, "permission denied for table profiles")
-
-        let caregiverFailed = WakeUpPhoneSaveResult.outcome(
-            normalizedPhone: "+14155550100",
-            profileError: nil,
-            caregiverError: "permission denied for table caregivers"
-        )
-        XCTAssertFalse(caregiverFailed.didSave)
-        XCTAssertEqual(caregiverFailed.message, "permission denied for table caregivers")
+        XCTAssertFalse(failed.didSave)
+        XCTAssertEqual(failed.message, "Only a parent can save a wake-up phone")
     }
 
     func testTeenExtensionRequestFeedbackAndDuplicateGuard() {

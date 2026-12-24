@@ -67,17 +67,16 @@ enum WakeUpPhoneSaveResult: Equatable {
         return false
     }
 
-    /// A save counts only when both the profile and caregiver writes succeed.
-    static func outcome(
-        normalizedPhone: String,
-        profileError: String?,
-        caregiverError: String?
-    ) -> WakeUpPhoneSaveResult {
-        if let profileError, !profileError.isEmpty {
-            return .failed(profileError)
-        }
-        if let caregiverError, !caregiverError.isEmpty {
-            return .failed(caregiverError)
+    static let rpcName = "set_own_wakeup_phone"
+
+    static func rpcBody(normalizedPhone: String) -> [String: String] {
+        ["p_phone_e164": normalizedPhone]
+    }
+
+    /// One RPC writes both destinations. A failure leaves neither saved.
+    static func outcome(normalizedPhone: String, rpcError: String?) -> WakeUpPhoneSaveResult {
+        if let rpcError, !rpcError.isEmpty {
+            return .failed(rpcError)
         }
         return .saved(normalizedPhone)
     }

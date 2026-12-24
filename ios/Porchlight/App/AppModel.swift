@@ -664,39 +664,23 @@ final class AppModel: ObservableObject {
             wakeUpPhoneSaveMessage = WakeUpPhoneSaveResult.saved(normalized).message
             return true
         }
-        guard activeRole == .parent, let userId = SessionStore.userId, let familyId = family?.id.uuidString else {
+        guard activeRole == .parent, SessionStore.userId != nil, family != nil else {
             wakeUpPhoneSaveFailed = true
             wakeUpPhoneSaveMessage = "Sign in as a parent to save a wake-up phone."
             return false
         }
 
-        var profileError: String?
-        var caregiverError: String?
+        var rpcError: String?
         do {
-            try await APIClient.shared.restPatch(
-                "profiles?id=eq.\(userId)",
-                body: ["phone_e164": normalized]
+            _ = try await APIClient.shared.restRpc(
+                WakeUpPhoneSaveResult.rpcName,
+                body: WakeUpPhoneSaveResult.rpcBody(normalizedPhone: normalized)
             )
         } catch {
-            profileError = error.localizedDescription
-        }
-        if profileError == nil {
-            do {
-                try await saveCaregiverWakeUpPhone(
-                    familyId: familyId,
-                    userId: userId,
-                    phone: normalized
-                )
-            } catch {
-                caregiverError = error.localizedDescription
-            }
+            rpcError = error.localizedDescription
         }
 
-        let outcome = WakeUpPhoneSaveResult.outcome(
-            normalizedPhone: normalized,
-            profileError: profileError,
-            caregiverError: caregiverError
-        )
+        let outcome = WakeUpPhoneSaveResult.outcome(normalizedPhone: normalized, rpcError: rpcError)
         await refreshFamily()
         wakeUpPhoneSaveFailed = !outcome.didSave
         wakeUpPhoneSaveMessage = outcome.message
@@ -1117,30 +1101,6 @@ final class AppModel: ObservableObject {
         let profilePhone = rows.first?["phone_e164"] as? String
         let caregiverPhone = caregivers.first { $0.userId?.uuidString == userId }?.phoneE164
         return WakeUpPhoneHydration.resolvedPhone(profilePhone: profilePhone, caregiverPhone: caregiverPhone)
-    }
-
-    private func saveCaregiverWakeUpPhone(familyId: String, userId: String, phone: String) async throws {
-        let rows = try await APIClient.shared.restGet(
-            "caregivers?family_id=eq.\(familyId)&user_id=eq.\(userId)&select=id"
-        ) as? [[String: Any]] ?? []
-        if let caregiverId = rows.first?["id"] as? String {
-            try await APIClient.shared.restPatch(
-                "caregivers?id=eq.\(caregiverId)",
-                body: ["phone_e164": phone]
-            )
-            return
-        }
-        try await APIClient.shared.restUpsert(
-            "caregivers",
-            body: [
-                "family_id": familyId,
-                "user_id": userId,
-                "display_name": displayName.isEmpty ? "Parent" : displayName,
-                "role": "Parent",
-                "phone_e164": phone,
-                "alert_enabled": true
-            ]
-        )
     }
 
     private func loadRoutes(teenIds: [UUID]) async throws -> [TeenCaregiverRoute] {
