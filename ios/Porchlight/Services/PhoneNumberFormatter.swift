@@ -33,6 +33,14 @@ enum PhoneNumberFormatter {
     }
 }
 
+enum WakeUpReadiness {
+    static func isReady(contactExported: Bool, emergencyBypassConfirmed: Bool, phoneE164: String) -> Bool {
+        contactExported
+            && emergencyBypassConfirmed
+            && !phoneE164.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
 enum WakeUpPhoneHydration {
     /// Prefer the signed-in profile phone, then the matching caregiver row.
     static func resolvedPhone(profilePhone: String?, caregiverPhone: String?) -> String {

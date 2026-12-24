@@ -41,6 +41,44 @@ final class CurfewEngineTests: XCTestCase {
         XCTAssertNil(PhoneNumberFormatter.validationMessage("4155550100"))
     }
 
+    func testWakeUpReadyRequiresContactBypassAndSavedPhone() {
+        XCTAssertFalse(
+            WakeUpReadiness.isReady(
+                contactExported: true,
+                emergencyBypassConfirmed: true,
+                phoneE164: ""
+            )
+        )
+        XCTAssertFalse(
+            WakeUpReadiness.isReady(
+                contactExported: true,
+                emergencyBypassConfirmed: true,
+                phoneE164: "   "
+            )
+        )
+        XCTAssertTrue(
+            WakeUpReadiness.isReady(
+                contactExported: true,
+                emergencyBypassConfirmed: true,
+                phoneE164: "+15555550100"
+            )
+        )
+        XCTAssertFalse(
+            WakeUpReadiness.isReady(
+                contactExported: false,
+                emergencyBypassConfirmed: true,
+                phoneE164: "+15555550100"
+            )
+        )
+        XCTAssertFalse(
+            WakeUpReadiness.isReady(
+                contactExported: true,
+                emergencyBypassConfirmed: false,
+                phoneE164: "+15555550100"
+            )
+        )
+    }
+
     func testWakeUpPhoneHydrationAndDualDestinationSaveState() {
         XCTAssertEqual(
             WakeUpPhoneHydration.resolvedPhone(profilePhone: "+14155550100", caregiverPhone: "+14155550999"),

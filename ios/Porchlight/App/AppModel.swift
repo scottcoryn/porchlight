@@ -58,18 +58,22 @@ final class AppModel: ObservableObject {
         demoMode = resolvedDemoMode
         contactExported = storedContactExported
         emergencyBypassConfirmed = storedBypassConfirmed
-        wakeUpReady = storedContactExported && storedBypassConfirmed
-        UserDefaults.standard.set(wakeUpReady, forKey: "porchlight.wakeUpReady")
+        wakeUpReady = false
         if resolvedDemoMode {
             isSignedIn = true
             role = .parent
             family = demo.family
+            phoneE164 = WakeUpPhoneHydration.resolvedPhone(
+                profilePhone: nil,
+                caregiverPhone: demo.family.caregivers.first(where: { $0.role == "Parent" })?.phoneE164
+            )
             morningReportPushEnabled = demo.morningReportPushEnabled
             morningReportTime = demo.morningReportTime
         } else if SessionStore.accessToken != nil {
             isSignedIn = true
             familyBootstrap = .loading
         }
+        refreshWakeUpReady()
         notifications.configure()
         notifications.onAcknowledge = { [weak self] nightId in
             Task { await self?.acknowledge(nightId: nightId) }
@@ -291,7 +295,11 @@ final class AppModel: ObservableObject {
     }
 
     private func refreshWakeUpReady() {
-        wakeUpReady = contactExported && emergencyBypassConfirmed
+        wakeUpReady = WakeUpReadiness.isReady(
+            contactExported: contactExported,
+            emergencyBypassConfirmed: emergencyBypassConfirmed,
+            phoneE164: phoneE164
+        )
         UserDefaults.standard.set(wakeUpReady, forKey: "porchlight.wakeUpReady")
     }
 
@@ -309,19 +317,26 @@ final class AppModel: ObservableObject {
             isSignedIn = true
             role = demo.role
             family = demo.family
+            phoneE164 = WakeUpPhoneHydration.resolvedPhone(
+                profilePhone: nil,
+                caregiverPhone: demo.family.caregivers.first(where: { $0.role == "Parent" })?.phoneE164
+            )
             morningReportPushEnabled = demo.morningReportPushEnabled
             morningReportTime = demo.morningReportTime
         } else {
             family = nil
             role = nil
+            phoneE164 = ""
             liveStates = [:]
             isSignedIn = SessionStore.accessToken != nil
             familyBootstrap = isSignedIn ? .loading : .idle
         }
+        refreshWakeUpReady()
     }
 
     func switchToLiveMode() {
         setDemoMode(false)
+        refreshWakeUpReady()
         Task { await bootstrapLiveSession() }
     }
 
@@ -384,6 +399,7 @@ final class AppModel: ObservableObject {
             caregiverPhone: demo.family.caregivers.first(where: { $0.role == "Parent" })?.phoneE164
         )
         isSignedIn = true
+        refreshWakeUpReady()
     }
 
     func signOut() {
@@ -393,9 +409,11 @@ final class AppModel: ObservableObject {
         if !demoMode {
             role = nil
             family = nil
+            phoneE164 = ""
             familyBootstrap = .idle
             liveActivityFeedback = nil
         }
+        refreshWakeUpReady()
     }
 
     func bootstrapLiveSession() async {
@@ -446,6 +464,7 @@ final class AppModel: ObservableObject {
             throw error
         }
         self.phoneE164 = phoneE164 ?? ""
+        refreshWakeUpReady()
         await refreshFamily()
         guard family != nil else {
             let message = errorMessage ?? "Family was created, but Porchlight could not load Tonight. Try again."
@@ -474,6 +493,7 @@ final class AppModel: ObservableObject {
             throw error
         }
         self.phoneE164 = phoneE164 ?? ""
+        refreshWakeUpReady()
         await refreshFamily()
         guard family != nil else {
             let message = errorMessage ?? "Joined the family, but Porchlight could not load Tonight. Try again."
@@ -506,6 +526,8 @@ final class AppModel: ObservableObject {
                   let familyId = membership["family_id"] as? String else {
                 family = nil
                 role = nil
+                phoneE164 = ""
+                refreshWakeUpReady()
                 familyBootstrap = .loaded
                 return
             }
@@ -520,6 +542,7 @@ final class AppModel: ObservableObject {
             let homes = try await loadHomes(familyId: familyId)
             let caregivers = try await loadCaregivers(familyId: familyId)
             phoneE164 = try await loadWakeUpPhone(userId: userId, caregivers: caregivers)
+            refreshWakeUpReady()
             let routes = try await loadRoutes(teenIds: teens.map(\.id))
             let primaryHome = homes.first(where: \.isPrimary)
             family = FamilySnapshot(
@@ -557,10 +580,12 @@ final class AppModel: ObservableObject {
                 )
             }
             await refreshLiveActivity()
+            refreshWakeUpReady()
             familyBootstrap = .loaded
         } catch {
             let message = error.localizedDescription
             errorMessage = message
+            refreshWakeUpReady()
             if family == nil {
                 familyBootstrap = .failed(message)
             }
@@ -661,6 +686,7 @@ final class AppModel: ObservableObject {
                 demo.family.caregivers[index].phoneE164 = normalized
             }
             family = demo.family
+            refreshWakeUpReady()
             wakeUpPhoneSaveMessage = WakeUpPhoneSaveResult.saved(normalized).message
             return true
         }
@@ -687,6 +713,7 @@ final class AppModel: ObservableObject {
         if outcome.didSave {
             phoneE164 = normalized
         }
+        refreshWakeUpReady()
         return outcome.didSave
     }
 
