@@ -592,4 +592,147 @@ select pg_temp.assert_true(
   'service_role can execute begin_voice_attempt'
 );
 
+-- 17. Synthetic callback_timeout is not confirmed termination.
+insert into public.nights (id, teen_id, family_id, night_date, effective_curfew_at, status)
+values (
+  '31313131-3131-3131-3131-313131313131',
+  'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+  'cccccccc-cccc-cccc-cccc-cccccccccccc',
+  '2026-11-30',
+  '2026-12-01T06:00:00Z',
+  'escalating'
+);
+insert into public.escalations (night_id) values ('31313131-3131-3131-3131-313131313131');
+select public.begin_voice_attempt('31313131-3131-3131-3131-313131313131'::uuid, 1::smallint, 1::smallint, '+14155550100');
+select public.bind_voice_call_sid('31313131-3131-3131-3131-313131313131'::uuid, 1::smallint, 1::smallint, 'CA-synth');
+select public.record_voice_answer('31313131-3131-3131-3131-313131313131'::uuid, 1::smallint, 1::smallint, 'CA-synth', 'machine_start');
+update public.voice_call_attempts
+   set terminal_status = 'callback_timeout',
+       terminal_at = now(),
+       voicemail_recorded_at = now() - interval '91 seconds'
+ where call_sid = 'CA-synth';
+select pg_temp.assert_true(
+  (public.recover_voice_call_work('31313131-3131-3131-3131-313131313131'::uuid) -> 'pending_confirmations' -> 0 ->> 'call_sid') = 'CA-synth',
+  'callback_timeout voicemail returns the CallSid for Twilio confirmation'
+);
+select pg_temp.assert_true(
+  coalesce(jsonb_array_length(public.recover_voice_call_work('31313131-3131-3131-3131-313131313131'::uuid) -> 'retries'), 0) = 0,
+  'callback_timeout recovery does not claim a retry'
+);
+select pg_temp.assert_true(
+  (public.record_voice_answer('31313131-3131-3131-3131-313131313131'::uuid, 1::smallint, 1::smallint, 'CA-synth', 'machine_start') ->> 'terminal') = 'false',
+  'callback_timeout is not reported as a confirmed terminal call'
+);
+select pg_temp.assert_true(
+  (public.claim_voicemail_retry('31313131-3131-3131-3131-313131313131'::uuid, 1::smallint, 'CA-synth', 'machine_start') ->> 'reason') = 'unconfirmed_terminal',
+  'retry claim fails closed on callback_timeout'
+);
+select pg_temp.assert_true(
+  (select count(*) from public.voice_call_attempts where night_id = '31313131-3131-3131-3131-313131313131') = 1,
+  'callback_timeout does not create a retry attempt'
+);
+select pg_temp.assert_true(
+  (public.record_voice_terminal('31313131-3131-3131-3131-313131313131'::uuid, 1::smallint, 1::smallint, 'CA-synth', 'callback_timeout') ->> 'reason') = 'unconfirmed_terminal',
+  'record_voice_terminal rejects a synthetic timeout status'
+);
+select public.record_voice_terminal('31313131-3131-3131-3131-313131313131'::uuid, 1::smallint, 1::smallint, 'CA-synth', 'completed');
+select pg_temp.assert_true(
+  (select terminal_status from public.voice_call_attempts where call_sid = 'CA-synth') = 'completed',
+  'a later authenticated terminal status replaces callback_timeout'
+);
+select pg_temp.assert_true(
+  (public.claim_voicemail_retry('31313131-3131-3131-3131-313131313131'::uuid, 1::smallint, 'CA-synth', 'machine_start') ->> 'retry') = 'true',
+  'confirmed Twilio completion can claim the retry after a synthetic timeout is replaced'
+);
+
+-- 18. Closed Parent 1 sequence stays closed after timeout recovery and late callbacks.
+insert into public.nights (id, teen_id, family_id, night_date, effective_curfew_at, status)
+values (
+  '32323232-3232-3232-3232-323232323232',
+  'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+  'cccccccc-cccc-cccc-cccc-cccccccccccc',
+  '2026-11-29',
+  '2026-11-30T06:00:00Z',
+  'escalating'
+);
+insert into public.escalations (night_id) values ('32323232-3232-3232-3232-323232323232');
+select public.begin_voice_attempt('32323232-3232-3232-3232-323232323232'::uuid, 1::smallint, 1::smallint, '+14155550100');
+select public.bind_voice_call_sid('32323232-3232-3232-3232-323232323232'::uuid, 1::smallint, 1::smallint, 'CA-closed');
+update public.voice_call_attempts
+   set dispatch_started_at = now() - interval '91 seconds',
+       created_at = now() - interval '91 seconds'
+ where call_sid = 'CA-closed';
+select public.recover_voice_call_work('32323232-3232-3232-3232-323232323232'::uuid);
+select pg_temp.assert_true(
+  (select terminal_status from public.voice_call_attempts where call_sid = 'CA-closed') = 'callback_timeout',
+  'unclassified timeout recovery stores callback_timeout without treating it as Twilio confirmation'
+);
+select public.record_voice_answer('32323232-3232-3232-3232-323232323232'::uuid, 1::smallint, 1::smallint, 'CA-closed', 'machine_start');
+select public.record_voice_terminal('32323232-3232-3232-3232-323232323232'::uuid, 1::smallint, 1::smallint, 'CA-closed', 'completed');
+select pg_temp.assert_true(
+  (public.claim_voicemail_retry('32323232-3232-3232-3232-323232323232'::uuid, 1::smallint, 'CA-closed', 'machine_start') ->> 'reason') = 'sequence_closed',
+  'late confirmed voicemail cannot reopen a closed Parent 1 sequence'
+);
+select public.bind_voice_call_sid('32323232-3232-3232-3232-323232323232'::uuid, 1::smallint, 1::smallint, 'CA-closed');
+select public.recover_voice_call_work('32323232-3232-3232-3232-323232323232'::uuid);
+select pg_temp.assert_true(
+  (select parent1_retry_open from public.escalations where night_id = '32323232-3232-3232-3232-323232323232') = false,
+  'late bind and recovery leave Parent 1 retry_open closed'
+);
+select pg_temp.assert_true(
+  (select count(*) from public.voice_call_attempts where night_id = '32323232-3232-3232-3232-323232323232') = 1,
+  'closed Parent 1 sequence does not gain a retry attempt'
+);
+
+-- 19. Parent 2 start blocks late Parent 1 retry, bind, and recovery.
+insert into public.nights (id, teen_id, family_id, night_date, effective_curfew_at, status)
+values (
+  '33333333-3333-3333-3333-333333333333',
+  'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+  'cccccccc-cccc-cccc-cccc-cccccccccccc',
+  '2026-11-28',
+  '2026-11-29T06:00:00Z',
+  'escalating'
+);
+insert into public.escalations (night_id, parent1_retry_open) values ('33333333-3333-3333-3333-333333333333', true);
+select public.begin_voice_attempt('33333333-3333-3333-3333-333333333333'::uuid, 1::smallint, 1::smallint, '+14155550100');
+select public.bind_voice_call_sid('33333333-3333-3333-3333-333333333333'::uuid, 1::smallint, 1::smallint, 'CA-p2');
+select public.record_voice_answer('33333333-3333-3333-3333-333333333333'::uuid, 1::smallint, 1::smallint, 'CA-p2', 'machine_start');
+select public.record_voice_terminal('33333333-3333-3333-3333-333333333333'::uuid, 1::smallint, 1::smallint, 'CA-p2', 'completed');
+update public.escalations
+   set parent2_call_at = now(),
+       parent2_call_attempts = 1,
+       parent1_retry_open = false
+ where night_id = '33333333-3333-3333-3333-333333333333';
+select pg_temp.assert_true(
+  (public.claim_voicemail_retry('33333333-3333-3333-3333-333333333333'::uuid, 1::smallint, 'CA-p2', 'machine_start') ->> 'reason') = 'sequence_closed',
+  'Parent 1 retry claim fails after Parent 2 starts'
+);
+select public.bind_voice_call_sid('33333333-3333-3333-3333-333333333333'::uuid, 1::smallint, 2::smallint, 'CA-late-p1');
+select pg_temp.assert_true(
+  coalesce(jsonb_array_length(public.recover_voice_call_work('33333333-3333-3333-3333-333333333333'::uuid) -> 'retries'), 0) = 0,
+  'recovery cannot claim a Parent 1 retry after Parent 2 starts'
+);
+select pg_temp.assert_true(
+  (select parent1_retry_open from public.escalations where night_id = '33333333-3333-3333-3333-333333333333') = false,
+  'late Parent 1 bind and recovery cannot reopen retry_open after Parent 2 starts'
+);
+select pg_temp.assert_true(
+  (select parent1_call_sid from public.escalations where night_id = '33333333-3333-3333-3333-333333333333') is distinct from 'CA-late-p1',
+  'late Parent 1 bind cannot publish a new CallSid after Parent 2 starts'
+);
+select pg_temp.assert_true(
+  (public.begin_voice_attempt('33333333-3333-3333-3333-333333333333'::uuid, 1::smallint, 2::smallint, '+14155550100') ->> 'reason') = 'sequence_closed',
+  'Parent 1 cannot begin another attempt after Parent 2 starts'
+);
+
+select pg_temp.assert_true(
+  not has_function_privilege('anon', 'public.voice_call_terminal_confirmed(text)', 'execute'),
+  'anon cannot execute voice_call_terminal_confirmed'
+);
+select pg_temp.assert_true(
+  not has_function_privilege('authenticated', 'public.voice_parent_sequence_closed(uuid, smallint)', 'execute'),
+  'authenticated cannot execute voice_parent_sequence_closed'
+);
+
 select 'voicemail retry SQL checks passed' as result;

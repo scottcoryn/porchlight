@@ -75,12 +75,16 @@ class EvaluateAdmin {
   nightStatus = "escalating";
   acknowledgedAt: string | null = null;
   parent1CallAt: string | null = null;
+  parent2CallAt: string | null = null;
+  parent2CallAttempts = 0;
+  parent1Outcome: string | null = null;
   parent1Phone = "+14155550100";
   beginClaimed = true;
   beginReason = "claimed";
   ackAfterBegin = false;
   recover: Row = { retries: [], pending_confirmations: [] };
   recipientMatch = true;
+  ackDuringRouteLookup = false;
   calls: string[] = [];
   placed: Array<{ to: string; attempt: number }> = [];
 
@@ -134,6 +138,10 @@ class EvaluateAdmin {
   }
 
   readOne(table: string, filters: Array<[string, unknown]>) {
+    if (this.ackDuringRouteLookup && this.calls.includes("recover_voice_call_work") && table === "nights") {
+      this.nightStatus = "acknowledged";
+      this.acknowledgedAt = NOW.toISOString();
+    }
     const rows = this.rows(table).filter((row) => filters.every(([column, value]) => row[column] === value));
     return { data: rows[0] ?? null, error: null };
   }
@@ -209,11 +217,13 @@ class EvaluateAdmin {
         started_at: "2026-12-24T21:00:00Z",
         push_sent_at: "2026-12-24T21:00:00Z",
         parent1_call_at: this.parent1CallAt,
-        parent2_call_at: null,
+        parent2_call_at: this.parent2CallAt,
+        parent2_call_attempts: this.parent2CallAttempts,
         acknowledged_at: this.acknowledgedAt,
-        parent1_call_outcome: null,
+        parent1_call_outcome: this.parent1Outcome,
         parent2_call_outcome: null,
-        parent1_retry_open: false,
+        parent1_retry_open: this.parent2CallAt || this.parent1Outcome ? false : true,
+        parent2_retry_open: false,
       }];
     }
     if (table === "home_locations" || table === "caregivers" || table === "teen_caregiver_routes" || table === "device_tokens") {
@@ -373,6 +383,90 @@ Deno.test("evaluate aborts a recovered retry when acknowledgement or routing cha
   assertEquals(rerouted.placed, []);
   assertEquals(rerouted.calls.includes("voice_retry_recipient_matches"), true);
   assertEquals(rerouted.calls.includes("fail_voice_dispatch"), true);
+});
+
+Deno.test("evaluate does not retry a synthetic timeout until Twilio confirms a terminal status", async () => {
+  const pending = {
+    retries: [],
+    pending_confirmations: [{ parent_slot: 1, attempt: 1, call_sid: "CA-timeout", answered_by: "machine_start" }],
+  };
+
+  const live = new EvaluateAdmin();
+  live.parent1CallAt = "2026-12-24T21:09:00Z";
+  live.recover = pending;
+  await evaluateAndPersist(asClient(live), TEEN, NOW, {
+    lookupCallStatus: async () => "in-progress",
+    placeCall: async (input) => {
+      live.placed.push({ to: input.to, attempt: input.attempt ?? 1 });
+      return "CA-retry";
+    },
+  });
+  assertEquals(live.placed, []);
+  assertEquals(live.calls.includes("claim_voicemail_retry"), false);
+
+  const unknown = new EvaluateAdmin();
+  unknown.parent1CallAt = "2026-12-24T21:09:00Z";
+  unknown.recover = pending;
+  await evaluateAndPersist(asClient(unknown), TEEN, NOW, {
+    lookupCallStatus: async () => null,
+    placeCall: async (input) => {
+      unknown.placed.push({ to: input.to, attempt: input.attempt ?? 1 });
+      return "CA-retry";
+    },
+  });
+  assertEquals(unknown.placed, []);
+
+  const failed = new EvaluateAdmin();
+  failed.parent1CallAt = "2026-12-24T21:09:00Z";
+  failed.recover = pending;
+  await evaluateAndPersist(asClient(failed), TEEN, NOW, {
+    lookupCallStatus: async () => {
+      throw new Error("lookup failed");
+    },
+    placeCall: async (input) => {
+      failed.placed.push({ to: input.to, attempt: input.attempt ?? 1 });
+      return "CA-retry";
+    },
+  });
+  assertEquals(failed.placed, []);
+});
+
+Deno.test("evaluate recovered Parent 1 retry places no call after Parent 2 starts", async () => {
+  const admin = new EvaluateAdmin();
+  admin.parent1CallAt = "2026-12-24T21:09:00Z";
+  admin.parent2CallAt = "2026-12-24T21:12:00Z";
+  admin.parent2CallAttempts = 1;
+  admin.parent1Outcome = "failed";
+  admin.recover = {
+    retries: [{ parent_slot: 1, attempt: 2, dispatch_token: "token-2", called_to: "+14155550100" }],
+    pending_confirmations: [],
+  };
+  await evaluateAndPersist(asClient(admin), TEEN, NOW, {
+    placeCall: async (input) => {
+      admin.placed.push({ to: input.to, attempt: input.attempt ?? 1 });
+      return "CA-retry";
+    },
+  });
+  assertEquals(admin.placed, []);
+  assertEquals(admin.calls.includes("fail_voice_dispatch"), true);
+});
+
+Deno.test("evaluate recovered retry places no call when acknowledgement arrives during route lookup", async () => {
+  const admin = new EvaluateAdmin();
+  admin.parent1CallAt = "2026-12-24T21:09:00Z";
+  admin.ackDuringRouteLookup = true;
+  admin.recover = {
+    retries: [{ parent_slot: 1, attempt: 2, dispatch_token: "token-2", called_to: "+14155550100" }],
+    pending_confirmations: [],
+  };
+  await evaluateAndPersist(asClient(admin), TEEN, NOW, {
+    placeCall: async (input) => {
+      admin.placed.push({ to: input.to, attempt: input.attempt ?? 1 });
+      return "CA-retry";
+    },
+  });
+  assertEquals(admin.placed, []);
+  assertEquals(admin.calls.includes("fail_voice_dispatch"), true);
 });
 
 Deno.test("evaluate recovery sweep invokes SQL close for an unclassified completed retry", async () => {

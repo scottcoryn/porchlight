@@ -498,6 +498,11 @@ Deno.test("voicemail retry migration stays service-role only and scopes AMD to c
   assertStringIncludes(migration, "grant execute on function public.fail_voice_dispatch(uuid, smallint, smallint, uuid) to service_role;");
   assertStringIncludes(migration, "grant execute on function public.begin_voice_attempt(uuid, smallint, smallint, text) to service_role;");
   assertStringIncludes(migration, "grant execute on function public.voice_retry_recipient_matches(uuid, smallint, text) to service_role;");
+  assertStringIncludes(migration, "revoke all on function public.voice_call_terminal_confirmed(text) from public, anon, authenticated;");
+  assertStringIncludes(migration, "revoke all on function public.voice_parent_sequence_closed(uuid, smallint) from public, anon, authenticated;");
+  assertStringIncludes(migration, "voice_call_terminal_confirmed");
+  assertStringIncludes(migration, "unconfirmed_terminal");
+  assertStringIncludes(migration, "sequence_closed");
   assertEquals(migration.includes("to anon"), false);
   assertEquals(migration.includes("'fax'"), false);
   assertStringIncludes(placeCall, 'body.set("MachineDetection", "Enable")');
@@ -858,6 +863,174 @@ Deno.test("retry fails safely when the routed recipient no longer matches the or
   );
   assertEquals(status.status, 200);
   assertEquals((await status.json()).reason, "recipient_changed");
+  assertEquals(runtime.placed, []);
+  assertEquals(runtime.retryOpen, false);
+});
+
+Deno.test("synthetic callback_timeout does not authorize a voicemail retry", async () => {
+  const runtime = new MemoryVoiceRuntime();
+  runtime.recordInitialCall("night-1", "CA1");
+  const attempt = runtime.attempts[0]!;
+  attempt.terminalStatus = "callback_timeout";
+  attempt.terminalAt = runtime.now;
+
+  const voice = await handleTwilioVoice(
+    await signedRequest({
+      functionName: "twilio-voice",
+      query: "night_id=night-1&parent_slot=1&attempt=1",
+      params: { CallSid: "CA1", AnsweredBy: "machine_start" },
+    }),
+    config(runtime),
+  );
+  assertEquals(voice.status, 200);
+  assertStringIncludes(await voice.text(), "<Hangup/>");
+  assertEquals(runtime.placed, []);
+
+  const claim = await runtime.claimRetry({
+    nightId: "night-1",
+    parentSlot: 1,
+    callSid: "CA1",
+    answeredBy: "machine_start",
+  });
+  assertEquals(claim.retry, false);
+  assertEquals(claim.reason, "unconfirmed_terminal");
+  assertEquals(runtime.placed, []);
+
+  const status = await handleTwilioStatus(
+    await signedRequest({
+      functionName: "twilio-status",
+      query: "night_id=night-1&parent_slot=1&attempt=1",
+      params: { CallSid: "CA1", CallStatus: "completed" },
+    }),
+    config(runtime),
+  );
+  assertEquals(status.status, 200);
+  assertEquals(runtime.attempts[0]?.terminalStatus, "completed");
+  assertEquals(runtime.placed.map((call) => call.attempt), [2]);
+});
+
+Deno.test("late confirmed voicemail cannot retry after timeout recovery closed Parent 1", async () => {
+  const runtime = new MemoryVoiceRuntime();
+  runtime.recordInitialCall("night-1", "CA1");
+  await runtime.recordAnswer({
+    nightId: "night-1",
+    parentSlot: 1,
+    attempt: 1,
+    callSid: "CA1",
+    answeredBy: "machine_start",
+  });
+  runtime.attempts[0]!.terminalStatus = "callback_timeout";
+  runtime.attempts[0]!.terminalAt = runtime.now;
+  runtime.sequenceClosedFlag = true;
+  runtime.retryOpen = false;
+
+  const status = await handleTwilioStatus(
+    await signedRequest({
+      functionName: "twilio-status",
+      query: "night_id=night-1&parent_slot=1&attempt=1",
+      params: { CallSid: "CA1", CallStatus: "completed" },
+    }),
+    config(runtime),
+  );
+  assertEquals(status.status, 200);
+  assertEquals((await status.json()).reason, "sequence_closed");
+  assertEquals(runtime.placed, []);
+  assertEquals(runtime.retryOpen, false);
+
+  await handleTwilioVoice(
+    await signedRequest({
+      functionName: "twilio-voice",
+      query: "night_id=night-1&parent_slot=1&attempt=1",
+      params: { CallSid: "CA1", AnsweredBy: "machine_start" },
+    }),
+    config(runtime),
+  );
+  await runtime.bindSid({ nightId: "night-1", parentSlot: 1, attempt: 2, callSid: "CA-late" });
+  assertEquals(runtime.begin("night-1", 1, 2).reason, "sequence_closed");
+  assertEquals(runtime.placed, []);
+  assertEquals(runtime.retryOpen, false);
+});
+
+Deno.test("late Parent 1 callbacks cannot reopen retries after Parent 2 starts", async () => {
+  const runtime = new MemoryVoiceRuntime();
+  runtime.recordInitialCall("night-1", "CA1");
+  await runtime.recordAnswer({
+    nightId: "night-1",
+    parentSlot: 1,
+    attempt: 1,
+    callSid: "CA1",
+    answeredBy: "machine_start",
+  });
+  await runtime.recordTerminal({
+    nightId: "night-1",
+    parentSlot: 1,
+    attempt: 1,
+    callSid: "CA1",
+    callStatus: "completed",
+  });
+  runtime.sequenceClosedFlag = true;
+  runtime.parent2Started = true;
+  runtime.retryOpen = false;
+
+  const status = await handleTwilioStatus(
+    await signedRequest({
+      functionName: "twilio-status",
+      query: "night_id=night-1&parent_slot=1&attempt=1",
+      params: { CallSid: "CA1", CallStatus: "completed" },
+    }),
+    config(runtime),
+  );
+  assertEquals(status.status, 200);
+  assertEquals((await status.json()).reason, "sequence_closed");
+  assertEquals(runtime.placed, []);
+  assertEquals(runtime.retryOpen, false);
+
+  const voice = await handleTwilioVoice(
+    await signedRequest({
+      functionName: "twilio-voice",
+      query: "night_id=night-1&parent_slot=1&attempt=1",
+      params: { CallSid: "CA1", AnsweredBy: "machine_start" },
+    }),
+    config(runtime),
+  );
+  assertEquals(voice.status, 200);
+  assertEquals(runtime.placed, []);
+  assertEquals(runtime.retryOpen, false);
+
+  await handleTwilioStatus(
+    await signedRequest({
+      functionName: "twilio-status",
+      query: "night_id=night-1&parent_slot=1&attempt=1",
+      params: { CallSid: "CA1", CallStatus: "completed" },
+    }),
+    config(runtime),
+  );
+  assertEquals(runtime.placed, []);
+  assertEquals(runtime.retryOpen, false);
+});
+
+Deno.test("acknowledgement during route lookup aborts a normal voicemail retry", async () => {
+  const runtime = new MemoryVoiceRuntime();
+  runtime.recordInitialCall("night-1", "CA1");
+  await handleTwilioVoice(
+    await signedRequest({
+      functionName: "twilio-voice",
+      query: "night_id=night-1&parent_slot=1&attempt=1",
+      params: { CallSid: "CA1", AnsweredBy: "machine_start" },
+    }),
+    config(runtime),
+  );
+  runtime.ackDuringResolve = true;
+  const status = await handleTwilioStatus(
+    await signedRequest({
+      functionName: "twilio-status",
+      query: "night_id=night-1&parent_slot=1&attempt=1",
+      params: { CallSid: "CA1", CallStatus: "completed" },
+    }),
+    config(runtime),
+  );
+  assertEquals(status.status, 200);
+  assertEquals((await status.json()).reason, "acknowledged");
   assertEquals(runtime.placed, []);
   assertEquals(runtime.retryOpen, false);
 });

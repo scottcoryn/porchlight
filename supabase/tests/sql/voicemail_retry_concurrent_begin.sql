@@ -17,8 +17,8 @@ values (
   '22222222-2222-2222-2222-222222222222',
   'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
   'cccccccc-cccc-cccc-cccc-cccccccccccc',
-  '2026-12-11',
-  '2026-12-12T06:00:00Z',
+  '2026-11-20',
+  '2026-11-21T06:00:00Z',
   'escalating'
 )
 on conflict (teen_id, night_date) do nothing;

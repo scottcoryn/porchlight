@@ -42,20 +42,6 @@ async function recoverTerminalVoicemailRetry(input: {
   });
   if (!claim.retry) return;
 
-  try {
-    if (await input.runtime.isAcknowledged(input.nightId)) {
-      await input.runtime.failDispatch(
-        input.nightId,
-        input.parentSlot,
-        claim.attempt ?? 2,
-        claim.dispatchToken ?? null,
-      );
-      return;
-    }
-  } catch {
-    return;
-  }
-
   await dispatchClaimedRetry({
     runtime: input.runtime,
     nightId: input.nightId,

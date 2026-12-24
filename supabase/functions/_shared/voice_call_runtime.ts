@@ -84,6 +84,7 @@ export interface VoiceCallRuntime {
     outcome: string;
   }): Promise<void>;
   recipientMatches(nightId: string, parentSlot: 1 | 2, currentPhone: string): Promise<boolean>;
+  sequenceClosed(nightId: string, parentSlot: 1 | 2): Promise<boolean>;
 }
 
 function readError(error: { message?: string } | null, label: string): never {
@@ -265,6 +266,24 @@ export function supabaseVoiceRuntime(admin: SupabaseClient = serviceClient()): V
         throw new Error(error.message ?? "recipient match lookup failed");
       }
       return Boolean(data?.match);
+    },
+    async sequenceClosed(nightId, parentSlot) {
+      const escalation = await admin
+        .from("escalations")
+        .select("parent1_retry_open, parent1_call_outcome, parent2_call_at, parent2_call_attempts, parent2_retry_open, parent2_call_outcome")
+        .eq("night_id", nightId)
+        .maybeSingle();
+      if (escalation.error) {
+        throw new Error(escalation.error.message ?? "sequence lookup failed");
+      }
+      const row = escalation.data;
+      if (!row) return false;
+      if (parentSlot === 1) {
+        return Boolean(row.parent2_call_at) ||
+          Number(row.parent2_call_attempts ?? 0) > 0 ||
+          (row.parent1_call_outcome != null && row.parent1_retry_open === false);
+      }
+      return row.parent2_call_outcome != null && row.parent2_retry_open === false;
     },
   };
 }

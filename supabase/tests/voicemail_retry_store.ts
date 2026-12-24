@@ -4,7 +4,7 @@ import type {
   VoiceCallRuntime,
   VoiceScript,
 } from "../functions/_shared/voice_call_runtime.ts";
-import { isVoicemailAnswer } from "../functions/_shared/voicemail.ts";
+import { isTerminalCallStatus, isVoicemailAnswer } from "../functions/_shared/voicemail.ts";
 
 type Attempt = {
   nightId: string;
@@ -23,6 +23,9 @@ type Attempt = {
 
 export class MemoryVoiceRuntime implements VoiceCallRuntime {
   acknowledged = false;
+  ackDuringResolve = false;
+  parent2Started = false;
+  sequenceClosedFlag = false;
   databasePhone = "+14155550100";
   placeResult: string | null | "throw" = "CA-next";
   attempts: Attempt[] = [];
@@ -38,6 +41,9 @@ export class MemoryVoiceRuntime implements VoiceCallRuntime {
   begin(nightId: string, parentSlot: 1 | 2, attempt: number, calledTo: string | null = this.databasePhone) {
     if (this.acknowledged) {
       return { claimed: false, dispatchToken: null, reason: "acknowledged" };
+    }
+    if (this.sequenceClosedFlag || (parentSlot === 1 && this.parent2Started)) {
+      return { claimed: false, dispatchToken: null, reason: "sequence_closed" };
     }
     const existing = this.row(nightId, parentSlot, attempt);
     if (existing) {
@@ -65,9 +71,15 @@ export class MemoryVoiceRuntime implements VoiceCallRuntime {
   }
 
   bind(nightId: string, parentSlot: 1 | 2, attempt: number, callSid: string) {
-    const row = this.row(nightId, parentSlot, attempt) ?? this.create(nightId, parentSlot, attempt);
+    const closed = this.sequenceClosedFlag || (parentSlot === 1 && this.parent2Started);
+    const existing = this.row(nightId, parentSlot, attempt);
+    if (!existing && closed) {
+      this.retryOpen = false;
+      return;
+    }
+    const row = existing ?? this.create(nightId, parentSlot, attempt);
     if (row.callSid && row.callSid !== callSid) {
-      if (this.escalationAttempts <= attempt) this.escalationSid = row.callSid;
+      if (!closed && this.escalationAttempts <= attempt) this.escalationSid = row.callSid;
       return;
     }
     row.callSid = callSid;
@@ -77,6 +89,10 @@ export class MemoryVoiceRuntime implements VoiceCallRuntime {
       if (previous?.retryClaimed && previous.dispatchStatus === "dispatching") {
         previous.dispatchStatus = "placed";
       }
+    }
+    if (closed) {
+      this.retryOpen = false;
+      return;
     }
     this.escalationAttempts = Math.max(this.escalationAttempts, attempt);
     if (this.escalationAttempts <= attempt) this.escalationSid = row.callSid;
@@ -103,7 +119,7 @@ export class MemoryVoiceRuntime implements VoiceCallRuntime {
       attempt: row.attempt,
       answeredBy: row.answeredBy,
       voicemail: isVoicemailAnswer(row.answeredBy),
-      terminal: Boolean(row.terminalStatus),
+      terminal: isTerminalCallStatus(row.terminalStatus),
       callSid: row.callSid,
     };
   }
@@ -131,9 +147,18 @@ export class MemoryVoiceRuntime implements VoiceCallRuntime {
     callStatus: string;
   }) {
     const row = this.findOrAttach(input);
-    if (!row.terminalStatus) {
+    if (!isTerminalCallStatus(input.callStatus)) {
+      return {
+        ok: false,
+        attempt: row.attempt,
+        answeredBy: row.answeredBy,
+        voicemail: isVoicemailAnswer(row.answeredBy),
+        acknowledged: this.acknowledged,
+      };
+    }
+    if (!isTerminalCallStatus(row.terminalStatus)) {
       row.terminalStatus = input.callStatus;
-      row.terminalAt = this.now;
+      row.terminalAt = row.terminalAt ?? this.now;
     }
     return {
       ok: true,
@@ -152,8 +177,14 @@ export class MemoryVoiceRuntime implements VoiceCallRuntime {
   }): Promise<RetryClaimResult> {
     const row = this.attempts.find((attempt) => attempt.callSid === input.callSid);
     if (!row) return { retry: false, reason: "unknown_call" };
-    if (!row.terminalStatus) return { retry: false, reason: "call_still_active", attempt: row.attempt };
+    if (!isTerminalCallStatus(row.terminalStatus)) {
+      return { retry: false, reason: "unconfirmed_terminal", attempt: row.attempt };
+    }
     if (!row.answeredBy && input.answeredBy) row.answeredBy = input.answeredBy;
+    if (this.sequenceClosedFlag || (input.parentSlot === 1 && this.parent2Started)) {
+      this.retryOpen = false;
+      return { retry: false, reason: "sequence_closed", attempt: row.attempt };
+    }
     if (this.acknowledged) {
       this.retryOpen = false;
       return { retry: false, reason: "acknowledged", attempt: row.attempt };
@@ -184,6 +215,7 @@ export class MemoryVoiceRuntime implements VoiceCallRuntime {
     row.retryClaimed = true;
     row.dispatchStatus = "dispatching";
     row.dispatchStartedAt = this.now;
+    this.retryOpen = true;
     const next = this.begin(row.nightId, row.parentSlot, row.attempt + 1);
     return {
       retry: true,
@@ -228,7 +260,13 @@ export class MemoryVoiceRuntime implements VoiceCallRuntime {
 
   async resolvePhone() {
     if (this.readError) throw new Error(this.readError);
+    if (this.ackDuringResolve) this.acknowledged = true;
     return this.databasePhone;
+  }
+
+  async sequenceClosed(_nightId: string, parentSlot: 1 | 2) {
+    if (this.readError) throw new Error(this.readError);
+    return this.sequenceClosedFlag || (parentSlot === 1 && this.parent2Started);
   }
 
   async placeRetry(input: { to: string; attempt: number; nightId: string }) {

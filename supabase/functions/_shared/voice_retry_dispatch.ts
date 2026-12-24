@@ -9,22 +9,7 @@ export async function dispatchClaimedRetry(input: {
   nextAttempt: number;
   dispatchToken: string | null;
   originalCalledTo?: string | null;
-}): Promise<"placed" | "failed" | "skipped" | "acknowledged" | "recipient_changed"> {
-  try {
-    if (await input.runtime.isAcknowledged(input.nightId)) {
-      await input.runtime.failDispatch(
-        input.nightId,
-        input.parentSlot,
-        input.nextAttempt,
-        input.dispatchToken,
-      );
-      return "acknowledged";
-    }
-  } catch (error) {
-    console.error("voicemail retry acknowledgement recheck failed", error);
-    return "skipped";
-  }
-
+}): Promise<"placed" | "failed" | "skipped" | "acknowledged" | "recipient_changed" | "sequence_closed"> {
   let phone: string | null;
   try {
     phone = await input.runtime.resolvePhone(input.nightId, input.parentSlot);
@@ -66,6 +51,37 @@ export async function dispatchClaimedRetry(input: {
       input.dispatchToken,
     );
     return "recipient_changed";
+  }
+
+  try {
+    if (await input.runtime.sequenceClosed(input.nightId, input.parentSlot)) {
+      await input.runtime.failDispatch(
+        input.nightId,
+        input.parentSlot,
+        input.nextAttempt,
+        input.dispatchToken,
+      );
+      return "sequence_closed";
+    }
+  } catch (error) {
+    console.error("voicemail retry sequence check failed", error);
+    return "skipped";
+  }
+
+  // Recheck both acknowledgement stores after the async route and recipient lookups.
+  try {
+    if (await input.runtime.isAcknowledged(input.nightId)) {
+      await input.runtime.failDispatch(
+        input.nightId,
+        input.parentSlot,
+        input.nextAttempt,
+        input.dispatchToken,
+      );
+      return "acknowledged";
+    }
+  } catch (error) {
+    console.error("voicemail retry acknowledgement recheck failed", error);
+    return "skipped";
   }
 
   let sid: string | null = null;

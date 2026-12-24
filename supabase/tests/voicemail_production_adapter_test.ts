@@ -49,6 +49,11 @@ class FakeQuery {
         data: {
           acknowledged_at: this.store.acknowledgedAt,
           parent1_call_outcome: this.store.outcome,
+          parent1_retry_open: this.store.parent1RetryOpen,
+          parent2_call_at: this.store.parent2CallAt,
+          parent2_call_attempts: this.store.parent2CallAttempts,
+          parent2_retry_open: this.store.parent2RetryOpen,
+          parent2_call_outcome: this.store.parent2Outcome,
         },
         error: null,
       });
@@ -62,6 +67,11 @@ class FakeAdmin {
   nightStatus = "escalating";
   acknowledgedAt: string | null = null;
   outcome: string | null = null;
+  parent1RetryOpen = true;
+  parent2CallAt: string | null = null;
+  parent2CallAttempts = 0;
+  parent2RetryOpen = false;
+  parent2Outcome: string | null = null;
   readError: string | null = null;
   rpcImpl: (name: string, params: Record<string, unknown>) => { data: unknown; error: { message: string } | null } =
     (name) => {
@@ -264,6 +274,36 @@ Deno.test("production status adapter releases the retry lock when placeRetry thr
   });
 });
 
+Deno.test("production status adapter does not place a retry when SQL rejects an unconfirmed terminal", async () => {
+  const admin = new FakeAdmin();
+  admin.rpcImpl = (name) => {
+    if (name === "record_voice_terminal") {
+      return {
+        data: { ok: true, attempt: 1, answered_by: "machine_start", voicemail: true, acknowledged: false },
+        error: null,
+      };
+    }
+    if (name === "claim_voicemail_retry") {
+      return { data: { retry: false, reason: "unconfirmed_terminal", attempt: 1 }, error: null };
+    }
+    return { data: { ok: true }, error: null };
+  };
+  let placed = 0;
+  const response = await handleTwilioStatus(
+    await signedRequest("twilio-status", `night_id=${NIGHT}&parent_slot=1&attempt=1`, {
+      CallSid: "CA1",
+      CallStatus: "completed",
+    }),
+    { authToken: AUTH, webhookBase: BASE, runtime: runtimeFor(admin, async () => {
+      placed += 1;
+      return "CA-retry";
+    }) },
+  );
+  assertEquals(response.status, 200);
+  assertEquals((await response.json()).reason, "unconfirmed_terminal");
+  assertEquals(placed, 0);
+});
+
 Deno.test("production status adapter persists unclassified terminal callbacks without requiring replay", async () => {
   const admin = new FakeAdmin();
   admin.rpcImpl = (name) => {
@@ -335,6 +375,91 @@ Deno.test("production voice adapter recovers a retry when terminal status is alr
     "voice_retry_recipient_matches",
     "bind_voice_call_sid",
   ]);
+});
+
+Deno.test("production voice adapter does not claim a retry when SQL reports an unconfirmed terminal", async () => {
+  const admin = new FakeAdmin();
+  admin.rpcImpl = (name) => {
+    if (name === "record_voice_answer") {
+      return {
+        data: {
+          ok: true,
+          attempt: 1,
+          voicemail: true,
+          terminal: false,
+          answered_by: "machine_start",
+          terminal_status: "callback_timeout",
+          call_sid: "CA1",
+        },
+        error: null,
+      };
+    }
+    return { data: { ok: true }, error: null };
+  };
+  let placed = 0;
+  const response = await handleTwilioVoice(
+    await signedRequest("twilio-voice", `night_id=${NIGHT}&parent_slot=1&attempt=1`, {
+      CallSid: "CA1",
+      AnsweredBy: "machine_start",
+    }),
+    { authToken: AUTH, webhookBase: BASE, runtime: runtimeFor(admin, async () => {
+      placed += 1;
+      return "CA-retry";
+    }) },
+  );
+  assertEquals(response.status, 200);
+  assertStringIncludes(await response.text(), "<Hangup/>");
+  assertEquals(placed, 0);
+  assertEquals(admin.calls.map((call) => call.name), ["record_voice_answer"]);
+});
+
+Deno.test("production status adapter places no retry after Parent 2 closes the Parent 1 sequence", async () => {
+  const admin = new FakeAdmin();
+  admin.parent2CallAt = "2026-12-24T21:12:00Z";
+  admin.parent2CallAttempts = 1;
+  admin.parent1RetryOpen = false;
+  admin.outcome = "failed";
+  let placed = 0;
+  const response = await handleTwilioStatus(
+    await signedRequest("twilio-status", `night_id=${NIGHT}&parent_slot=1&attempt=1`, {
+      CallSid: "CA1",
+      CallStatus: "completed",
+    }),
+    { authToken: AUTH, webhookBase: BASE, runtime: runtimeFor(admin, async () => {
+      placed += 1;
+      return "CA-retry";
+    }) },
+  );
+  assertEquals(response.status, 200);
+  assertEquals((await response.json()).reason, "sequence_closed");
+  assertEquals(placed, 0);
+  assertEquals(admin.calls.map((call) => call.name).includes("fail_voice_dispatch"), true);
+});
+
+Deno.test("production status adapter places no retry when acknowledgement arrives during route lookup", async () => {
+  const admin = new FakeAdmin();
+  let placed = 0;
+  const runtime = runtimeFor(admin, async () => {
+    placed += 1;
+    return "CA-retry";
+  });
+  runtime.resolvePhone = async () => {
+    admin.nightStatus = "acknowledged";
+    admin.acknowledgedAt = "2026-12-24T21:10:00Z";
+    return "+14155550100";
+  };
+  const response = await handleTwilioStatus(
+    await signedRequest("twilio-status", `night_id=${NIGHT}&parent_slot=1&attempt=1`, {
+      CallSid: "CA1",
+      CallStatus: "completed",
+    }),
+    { authToken: AUTH, webhookBase: BASE, runtime },
+  );
+  assertEquals(response.status, 200);
+  assertEquals((await response.json()).reason, "acknowledged");
+  assertEquals(placed, 0);
+  assertEquals(admin.calls.map((call) => call.name).includes("fail_voice_dispatch"), true);
+  assertEquals(admin.calls.map((call) => call.name).includes("bind_voice_call_sid"), false);
 });
 
 Deno.test("production entrypoints use the shared handlers and keep test calls off AMD", async () => {

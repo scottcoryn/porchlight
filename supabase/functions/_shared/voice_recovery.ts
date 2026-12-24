@@ -94,24 +94,6 @@ export async function placeRecoveredRetries(input: {
     const token = retry.dispatch_token ? String(retry.dispatch_token) : null;
     if (attempt < 2 || attempt > 3) continue;
 
-    try {
-      const acknowledged = input.isAcknowledged
-        ? await input.isAcknowledged(input.nightId)
-        : await defaultAcknowledged(input.admin, input.nightId);
-      if (acknowledged) {
-        await input.admin.rpc("fail_voice_dispatch", {
-          p_night_id: input.nightId,
-          p_parent_slot: slot,
-          p_attempt: attempt,
-          p_dispatch_token: token,
-        });
-        continue;
-      }
-    } catch (error) {
-      console.error("recovered retry acknowledgement recheck failed", error);
-      continue;
-    }
-
     let phone: string | null = null;
     try {
       phone = await resolveWakeCallPhone(input.admin, input.nightId, slot);
@@ -141,6 +123,40 @@ export async function placeRecoveredRetries(input: {
         p_attempt: attempt,
         p_dispatch_token: token,
       });
+      continue;
+    }
+
+    try {
+      if (await parentSequenceClosed(input.admin, input.nightId, slot)) {
+        await input.admin.rpc("fail_voice_dispatch", {
+          p_night_id: input.nightId,
+          p_parent_slot: slot,
+          p_attempt: attempt,
+          p_dispatch_token: token,
+        });
+        continue;
+      }
+    } catch (error) {
+      console.error("recovered retry sequence check failed", error);
+      continue;
+    }
+
+    // Recheck both acknowledgement stores after the async route and recipient lookups.
+    try {
+      const acknowledged = input.isAcknowledged
+        ? await input.isAcknowledged(input.nightId)
+        : await defaultAcknowledged(input.admin, input.nightId);
+      if (acknowledged) {
+        await input.admin.rpc("fail_voice_dispatch", {
+          p_night_id: input.nightId,
+          p_parent_slot: slot,
+          p_attempt: attempt,
+          p_dispatch_token: token,
+        });
+        continue;
+      }
+    } catch (error) {
+      console.error("recovered retry acknowledgement recheck failed", error);
       continue;
     }
 
@@ -175,6 +191,29 @@ export async function placeRecoveredRetries(input: {
       console.error("recovered retry CallSid bind failed", bound.error ?? bound.data);
     }
   }
+}
+
+async function parentSequenceClosed(
+  admin: SupabaseClient,
+  nightId: string,
+  parentSlot: 1 | 2,
+): Promise<boolean> {
+  const escalation = await admin
+    .from("escalations")
+    .select("parent1_retry_open, parent1_call_outcome, parent2_call_at, parent2_call_attempts, parent2_retry_open, parent2_call_outcome")
+    .eq("night_id", nightId)
+    .maybeSingle();
+  if (escalation.error) {
+    throw new Error(escalation.error.message ?? "sequence lookup failed");
+  }
+  const row = escalation.data;
+  if (!row) return false;
+  if (parentSlot === 1) {
+    return Boolean(row.parent2_call_at) ||
+      Number(row.parent2_call_attempts ?? 0) > 0 ||
+      (row.parent1_call_outcome != null && row.parent1_retry_open === false);
+  }
+  return row.parent2_call_outcome != null && row.parent2_retry_open === false;
 }
 
 async function defaultAcknowledged(admin: SupabaseClient, nightId: string): Promise<boolean> {

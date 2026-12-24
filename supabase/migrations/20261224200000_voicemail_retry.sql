@@ -69,6 +69,47 @@ as $$
   );
 $$;
 
+-- Only authenticated Twilio terminal statuses count as confirmed call end.
+-- Synthetic values such as callback_timeout do not.
+create or replace function public.voice_call_terminal_confirmed(p_status text)
+returns boolean
+language sql
+immutable
+as $$
+  select lower(coalesce(p_status, '')) in (
+    'completed',
+    'busy',
+    'failed',
+    'no-answer',
+    'canceled'
+  );
+$$;
+
+-- Parent 1 is closed once its outcome is recorded with retry_open false,
+-- or once Parent 2 has started. A closed sequence must not reopen.
+create or replace function public.voice_parent_sequence_closed(
+  p_night_id uuid,
+  p_parent_slot smallint
+)
+returns boolean
+language sql
+stable
+as $$
+  select exists (
+    select 1
+      from public.escalations e
+     where e.night_id = p_night_id
+       and (
+         (p_parent_slot = 1 and (
+           e.parent2_call_at is not null
+           or e.parent2_call_attempts > 0
+           or (e.parent1_call_outcome is not null and e.parent1_retry_open = false)
+         ))
+         or (p_parent_slot = 2 and e.parent2_call_outcome is not null and e.parent2_retry_open = false)
+       )
+  );
+$$;
+
 -- Lock acknowledgement stores in the same order as press-1 and in-app ack writes:
 -- escalations first, then nights. Insert a placeholder escalation so the lock exists.
 create or replace function public.voice_lock_ack_stores(p_night_id uuid)
@@ -117,6 +158,10 @@ begin
 
   if public.voice_night_acknowledged(p_night_id) then
     return jsonb_build_object('ok', true, 'claimed', false, 'reason', 'acknowledged', 'attempt', p_attempt);
+  end if;
+
+  if public.voice_parent_sequence_closed(p_night_id, p_parent_slot) then
+    return jsonb_build_object('ok', true, 'claimed', false, 'reason', 'sequence_closed', 'attempt', p_attempt);
   end if;
 
   select * into v_attempt
@@ -236,6 +281,15 @@ begin
        and attempt = p_attempt - 1
        and retry_claimed_at is not null
        and dispatch_status = 'dispatching';
+  end if;
+
+  -- A closed Parent 1 sequence, or a started Parent 2 call, must stay closed.
+  if public.voice_parent_sequence_closed(p_night_id, p_parent_slot) then
+    update public.escalations
+       set parent1_retry_open = case when p_parent_slot = 1 then false else parent1_retry_open end,
+           parent2_retry_open = case when p_parent_slot = 2 then false else parent2_retry_open end
+     where night_id = p_night_id;
+    return jsonb_build_object('ok', true, 'attempt', p_attempt, 'call_sid', v_stored, 'reason', 'sequence_closed');
   end if;
 
   -- Only publish the stored SID onto the escalation row when it is still the latest attempt.
@@ -376,7 +430,7 @@ begin
     'attempt', v_attempt.attempt,
     'answered_by', v_attempt.answered_by,
     'voicemail', public.voice_call_is_voicemail(v_attempt.answered_by),
-    'terminal', v_attempt.terminal_at is not null,
+    'terminal', public.voice_call_terminal_confirmed(v_attempt.terminal_status),
     'terminal_status', v_attempt.terminal_status,
     'call_sid', v_attempt.call_sid
   );
@@ -401,6 +455,10 @@ declare
 begin
   if p_night_id is null or p_parent_slot not in (1, 2) or v_sid is null then
     return jsonb_build_object('ok', false, 'reason', 'invalid_terminal');
+  end if;
+
+  if not public.voice_call_terminal_confirmed(p_call_status) then
+    return jsonb_build_object('ok', false, 'reason', 'unconfirmed_terminal');
   end if;
 
   perform pg_advisory_xact_lock(hashtextextended(p_night_id::text || ':' || p_parent_slot::text, 2));
@@ -441,7 +499,10 @@ begin
 
   update public.voice_call_attempts
      set call_sid = coalesce(call_sid, v_sid),
-         terminal_status = coalesce(terminal_status, nullif(btrim(p_call_status), '')),
+         terminal_status = case
+           when public.voice_call_terminal_confirmed(terminal_status) then terminal_status
+           else lower(btrim(p_call_status))
+         end,
          terminal_at = coalesce(terminal_at, now())
    where id = v_attempt.id
      and (call_sid is null or call_sid = v_sid)
@@ -502,8 +563,17 @@ begin
     return jsonb_build_object('retry', false, 'reason', 'call_mismatch');
   end if;
 
-  if v_attempt.terminal_at is null then
-    return jsonb_build_object('retry', false, 'reason', 'call_still_active', 'attempt', v_attempt.attempt);
+  if v_attempt.terminal_at is null
+     or not public.voice_call_terminal_confirmed(v_attempt.terminal_status) then
+    return jsonb_build_object('retry', false, 'reason', 'unconfirmed_terminal', 'attempt', v_attempt.attempt);
+  end if;
+
+  if public.voice_parent_sequence_closed(p_night_id, p_parent_slot) then
+    update public.escalations
+       set parent1_retry_open = case when p_parent_slot = 1 then false else parent1_retry_open end,
+           parent2_retry_open = case when p_parent_slot = 2 then false else parent2_retry_open end
+     where night_id = p_night_id;
+    return jsonb_build_object('retry', false, 'reason', 'sequence_closed', 'attempt', v_attempt.attempt);
   end if;
 
   if v_attempt.answered_by is null and nullif(btrim(coalesce(p_answered_by, '')), '') is not null then
@@ -920,11 +990,13 @@ begin
 
     v_started := coalesce(v_attempt.voicemail_recorded_at, v_attempt.dispatch_started_at, v_attempt.created_at);
 
-    -- Missing terminal callback for a recorded voicemail: do not assume the call
-    -- ended. Return the CallSid so the Edge Function can confirm Twilio status.
+    -- Missing or synthetic terminal state is not confirmed call end.
+    -- Return the CallSid so the Edge Function can confirm Twilio status,
+    -- unless this parent sequence is already closed.
     if v_attempt.call_sid is not null
-       and v_attempt.terminal_at is null
+       and not public.voice_call_terminal_confirmed(v_attempt.terminal_status)
        and public.voice_call_is_voicemail(v_attempt.answered_by)
+       and not public.voice_parent_sequence_closed(p_night_id, v_slot)
        and v_started < now() - interval '90 seconds' then
       v_pending := v_pending || jsonb_build_array(jsonb_build_object(
         'parent_slot', v_slot,
@@ -992,11 +1064,12 @@ begin
       v_recovered := true;
     end if;
 
-    -- Voicemail already recorded and the call is terminal, but no retry was claimed.
-    if v_attempt.terminal_at is not null
+    -- Voicemail already recorded and Twilio confirmed the call ended, but no retry was claimed.
+    if public.voice_call_terminal_confirmed(v_attempt.terminal_status)
        and v_attempt.retry_claimed_at is null
        and public.voice_call_is_voicemail(v_attempt.answered_by)
-       and v_attempt.call_sid is not null then
+       and v_attempt.call_sid is not null
+       and not public.voice_parent_sequence_closed(p_night_id, v_slot) then
       v_claim := public.claim_voicemail_retry(
         p_night_id,
         v_slot,
@@ -1076,6 +1149,8 @@ end;
 $$;
 
 revoke all on function public.voice_call_is_voicemail(text) from public, anon, authenticated;
+revoke all on function public.voice_call_terminal_confirmed(text) from public, anon, authenticated;
+revoke all on function public.voice_parent_sequence_closed(uuid, smallint) from public, anon, authenticated;
 revoke all on function public.voice_night_acknowledged(uuid) from public, anon, authenticated;
 revoke all on function public.voice_lock_ack_stores(uuid) from public, anon, authenticated;
 revoke all on function public.begin_voice_attempt(uuid, smallint, smallint, text) from public, anon, authenticated;
