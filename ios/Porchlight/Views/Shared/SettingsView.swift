@@ -21,7 +21,6 @@ struct SettingsView: View {
             morningPrefsReady = false
             loadMorningPrefs()
             model.liveActivity.refreshState()
-            model.liveActivity.clearTransientError()
             DispatchQueue.main.async { morningPrefsReady = true }
         }
     }
@@ -88,10 +87,15 @@ struct SettingsView: View {
                         }
                     }
                     .buttonStyle(PorchButtonStyle(filled: !model.liveActivity.isActive))
-                    if let error = model.liveActivity.lastError {
-                        Text(error)
+                    if model.parentTeens.isEmpty {
+                        Text(LiveActivityFeedback.noTeen)
                             .font(Theme.captionFont)
-                            .foregroundStyle(Theme.statusAlert)
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    if let feedback = model.liveActivityFeedback ?? model.liveActivity.lastError {
+                        Text(feedback)
+                            .font(Theme.captionFont)
+                            .foregroundStyle(feedback == LiveActivityFeedback.started || feedback == LiveActivityFeedback.stopped ? Theme.statusSafe : Theme.statusAlert)
                     }
                 }
 

@@ -8,6 +8,8 @@ final class AppModel: ObservableObject {
     @Published var isSignedIn = false
     @Published var role: FamilyRole?
     @Published var family: FamilySnapshot?
+    @Published var familyBootstrap: FamilyBootstrapState = .idle
+    @Published var liveActivityFeedback: String?
     @Published var displayName = ""
     @Published var phoneE164 = ""
     @Published var errorMessage: String?
@@ -61,6 +63,7 @@ final class AppModel: ObservableObject {
             morningReportTime = demo.morningReportTime
         } else if SessionStore.accessToken != nil {
             isSignedIn = true
+            familyBootstrap = .loading
         }
         notifications.configure()
         notifications.onAcknowledge = { [weak self] nightId in
@@ -198,6 +201,7 @@ final class AppModel: ObservableObject {
             setDemoMode(false)
         }
         isSignedIn = true
+        familyBootstrap = .loading
         await refreshFamily()
     }
 
@@ -303,6 +307,7 @@ final class AppModel: ObservableObject {
             role = nil
             liveStates = [:]
             isSignedIn = SessionStore.accessToken != nil
+            familyBootstrap = isSignedIn ? .loading : .idle
         }
     }
 
@@ -375,6 +380,8 @@ final class AppModel: ObservableObject {
         if !demoMode {
             role = nil
             family = nil
+            familyBootstrap = .idle
+            liveActivityFeedback = nil
         }
     }
 
@@ -433,6 +440,7 @@ final class AppModel: ObservableObject {
             throw APIError.message(message)
         }
         errorMessage = nil
+        familyBootstrap = .loaded
     }
 
     func joinFamily(inviteCode: String, role: FamilyRole, phoneE164: String?) async throws {
@@ -460,17 +468,26 @@ final class AppModel: ObservableObject {
             throw APIError.message(message)
         }
         errorMessage = nil
+        familyBootstrap = .loaded
     }
 
     func refreshFamily() async {
         guard !demoMode, let userId = SessionStore.userId else { return }
+        if family == nil {
+            familyBootstrap = .loading
+        }
         do {
             let membershipPayload = try await APIClient.shared.restGet("family_members?user_id=eq.\(userId)&select=*")
             guard let memberships = membershipPayload as? [[String: Any]] else {
                 throw APIError.message("Could not read family membership.")
             }
             guard let membership = memberships.first,
-                  let familyId = membership["family_id"] as? String else { return }
+                  let familyId = membership["family_id"] as? String else {
+                family = nil
+                role = nil
+                familyBootstrap = .loaded
+                return
+            }
             role = (membership["role"] as? String) == "teen" ? .teen : .parent
             morningReportPushEnabled = membership["morning_report_push_enabled"] as? Bool ?? true
             morningReportTime = MorningReportClock.normalized(Self.clockValue(membership["morning_report_time"], fallback: MorningReportClock.defaultTime))
@@ -482,12 +499,13 @@ final class AppModel: ObservableObject {
             let homes = try await loadHomes(familyId: familyId)
             let caregivers = try await loadCaregivers(familyId: familyId)
             let routes = try await loadRoutes(teenIds: teens.map(\.id))
+            let primaryHome = homes.first(where: \.isPrimary)
             family = FamilySnapshot(
                 id: UUID(uuidString: familyId) ?? UUID(),
                 name: row["name"] as? String ?? "Our family",
-                homeAddress: row["home_address"] as? String ?? "",
-                home: Coordinate(lat: Self.doubleValue(row["home_lat"]), lng: Self.doubleValue(row["home_lng"])),
-                geofenceRadiusM: Self.doubleValue(row["geofence_radius_m"], fallback: 150),
+                homeAddress: primaryHome?.address ?? row["home_address"] as? String ?? "",
+                home: primaryHome?.coordinate ?? Coordinate(lat: Self.doubleValue(row["home_lat"]), lng: Self.doubleValue(row["home_lng"])),
+                geofenceRadiusM: primaryHome?.radiusM ?? Self.doubleValue(row["geofence_radius_m"], fallback: 150),
                 graceMinutes: row["grace_minutes"] as? Int ?? 8,
                 timezone: row["timezone"] as? String ?? TimeZone.current.identifier,
                 inviteCode: row["invite_code"] as? String ?? "",
@@ -517,8 +535,13 @@ final class AppModel: ObservableObject {
                 )
             }
             await refreshLiveActivity()
+            familyBootstrap = .loaded
         } catch {
-            errorMessage = error.localizedDescription
+            let message = error.localizedDescription
+            errorMessage = message
+            if family == nil {
+                familyBootstrap = .failed(message)
+            }
         }
     }
 
@@ -649,7 +672,15 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func saveDefaultHome(teenId: UUID, homeId: UUID?) async {
+    func saveDefaultHome(teenId: UUID?, homeId: UUID?) async {
+        if parentTeens.isEmpty {
+            await saveFamilyDefaultHome(homeId: homeId)
+            return
+        }
+        guard let teenId else {
+            errorMessage = "Choose a teen before changing that teen's default home."
+            return
+        }
         if demoMode {
             demo.setDefaultHome(teenId: teenId, homeId: homeId)
             family = demo.family
@@ -669,6 +700,49 @@ final class AppModel: ObservableObject {
             await refreshFamily()
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    /// With zero teens, Default home is the family's primary `home_locations` row.
+    /// With one or more teens, Default home stays on `teens.default_home_location_id`.
+    func saveFamilyDefaultHome(homeId: UUID?) async {
+        guard let homeId else {
+            errorMessage = "Choose a default home."
+            return
+        }
+        if demoMode {
+            demo.setPrimaryHome(homeId: homeId)
+            family = demo.family
+            errorMessage = nil
+            return
+        }
+        guard let familyId = family?.id.uuidString else { return }
+        let currentPrimaryId = family?.homeLocations.first(where: \.isPrimary)?.id
+        let order = DefaultHomePersistence.primarySwitchOrder(currentPrimaryId: currentPrimaryId, nextPrimaryId: homeId)
+        guard !order.isEmpty else { return }
+        do {
+            try await APIClient.shared.restPatch(
+                "home_locations?id=eq.\(order[0].uuidString)&family_id=eq.\(familyId)",
+                body: ["is_primary": false]
+            )
+            do {
+                try await APIClient.shared.restPatch(
+                    "home_locations?id=eq.\(order[1].uuidString)&family_id=eq.\(familyId)",
+                    body: ["is_primary": true]
+                )
+            } catch {
+                try? await APIClient.shared.restPatch(
+                    "home_locations?id=eq.\(order[0].uuidString)&family_id=eq.\(familyId)",
+                    body: ["is_primary": true]
+                )
+                throw error
+            }
+            await refreshFamily()
+            errorMessage = nil
+        } catch {
+            let message = error.localizedDescription
+            await refreshFamily()
+            errorMessage = message
         }
     }
 
@@ -790,11 +864,26 @@ final class AppModel: ObservableObject {
     func stopLiveActivityFromSettings() async {
         liveActivityUserStopped = true
         await endLiveActivity()
+        liveActivityFeedback = LiveActivityFeedback.stopped
     }
 
     func startLiveActivityFromSettings() async {
         liveActivityUserStopped = false
+        liveActivity.refreshState()
+        if let reason = LiveActivityFeedback.startBlockReason(
+            teenCount: parentTeens.count,
+            activitiesEnabled: liveActivity.canStart
+        ) {
+            liveActivityFeedback = reason
+            liveActivity.lastError = reason
+            return
+        }
         await startLiveActivity()
+        if liveActivity.isActive {
+            liveActivityFeedback = LiveActivityFeedback.started
+        } else {
+            liveActivityFeedback = liveActivity.lastError ?? "Live Activity could not start."
+        }
     }
 
     private var curfewWindowIsActive: Bool {

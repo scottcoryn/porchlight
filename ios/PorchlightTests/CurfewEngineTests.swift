@@ -51,6 +51,60 @@ final class CurfewEngineTests: XCTestCase {
         XCTAssertFalse(url.absoluteString.contains("%3F"))
     }
 
+    func testLaunchRoutingWaitsForBootstrapBeforeOnboarding() {
+        XCTAssertEqual(
+            LaunchRouting.destination(isSignedIn: true, demoMode: false, bootstrap: .loading, hasFamily: false, role: .parent),
+            .loading
+        )
+        XCTAssertEqual(
+            LaunchRouting.destination(isSignedIn: true, demoMode: false, bootstrap: .idle, hasFamily: false, role: .parent),
+            .loading
+        )
+        XCTAssertEqual(
+            LaunchRouting.destination(isSignedIn: true, demoMode: false, bootstrap: .failed("Network unavailable"), hasFamily: false, role: .parent),
+            .retry("Network unavailable")
+        )
+        XCTAssertEqual(
+            LaunchRouting.destination(isSignedIn: true, demoMode: false, bootstrap: .loaded, hasFamily: false, role: .parent),
+            .onboarding
+        )
+        XCTAssertEqual(
+            LaunchRouting.destination(isSignedIn: true, demoMode: false, bootstrap: .loaded, hasFamily: true, role: .parent),
+            .parent
+        )
+        XCTAssertEqual(
+            LaunchRouting.destination(isSignedIn: true, demoMode: true, bootstrap: .idle, hasFamily: true, role: .teen),
+            .teen
+        )
+        XCTAssertEqual(
+            LaunchRouting.destination(isSignedIn: false, demoMode: false, bootstrap: .loading, hasFamily: false, role: .parent),
+            .auth
+        )
+    }
+
+    func testDefaultHomePersistenceWithAndWithoutTeens() {
+        let primary = UUID()
+        let moms = UUID()
+        XCTAssertEqual(DefaultHomePersistence.displayedHomeId(teenDefaultId: nil, primaryHomeId: primary), primary)
+        XCTAssertEqual(DefaultHomePersistence.displayedHomeId(teenDefaultId: moms, primaryHomeId: primary), moms)
+        XCTAssertNil(DefaultHomePersistence.teenDefaultToSave(selectedHomeId: primary, primaryHomeId: primary))
+        XCTAssertEqual(DefaultHomePersistence.teenDefaultToSave(selectedHomeId: moms, primaryHomeId: primary), moms)
+        XCTAssertEqual(DefaultHomePersistence.primarySwitchOrder(currentPrimaryId: primary, nextPrimaryId: moms), [primary, moms])
+        XCTAssertEqual(DefaultHomePersistence.primarySwitchOrder(currentPrimaryId: moms, nextPrimaryId: moms), [])
+    }
+
+    func testLiveActivityFeedbackExplainsZeroTeensAndDisabledActivities() {
+        XCTAssertEqual(
+            LiveActivityFeedback.startBlockReason(teenCount: 0, activitiesEnabled: true),
+            "Add a teen first to start a curfew Live Activity."
+        )
+        XCTAssertEqual(
+            LiveActivityFeedback.startBlockReason(teenCount: 1, activitiesEnabled: false),
+            "Live Activities are turned off. Enable them for Porchlight in iOS Settings."
+        )
+        XCTAssertNil(LiveActivityFeedback.startBlockReason(teenCount: 1, activitiesEnabled: true))
+    }
+
     func testHomeGeofenceUsesConfiguredRadius() {
         let home = Coordinate(lat: 37.7749, lng: -122.4194)
         let sample = HeartbeatSample(

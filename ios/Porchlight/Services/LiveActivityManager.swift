@@ -35,7 +35,7 @@ final class LiveActivityManager: ObservableObject {
     ) {
         lastError = nil
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
-            lastError = "Live Activities are turned off for Porchlight."
+            lastError = LiveActivityFeedback.disabled
             return
         }
         let attributes = PorchlightCurfewAttributes(familyName: familyName)

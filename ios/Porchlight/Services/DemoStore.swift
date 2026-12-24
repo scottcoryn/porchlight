@@ -326,6 +326,20 @@ final class DemoStore: ObservableObject {
         evaluate()
     }
 
+    func setPrimaryHome(homeId: UUID) {
+        guard family.homeLocations.contains(where: { $0.id == homeId }) else { return }
+        for index in family.homeLocations.indices {
+            family.homeLocations[index].isPrimary = family.homeLocations[index].id == homeId
+        }
+        if let primary = family.homeLocations.first(where: { $0.id == homeId }) {
+            family.homeAddress = primary.address
+            family.home = primary.coordinate
+            family.geofenceRadiusM = primary.radiusM
+        }
+        events.insert("Default home is \(family.homeLocations.first { $0.id == homeId }?.label ?? "Home").", at: 0)
+        evaluate()
+    }
+
     func addHome(label: String, address: String, coordinate: Coordinate, radiusM: Double = 150) {
         let home = HomeLocation(
             id: UUID(),

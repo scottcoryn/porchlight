@@ -47,13 +47,20 @@ struct CurfewSettingsView: View {
 
                     GlassSection(title: "Default home") {
                         Picker("Home", selection: $defaultHomeId) {
-                            Text("Primary Home").tag(Optional<UUID>.none)
-                            ForEach((model.activeFamily?.homeLocations ?? []).filter { !$0.isPrimary }) { home in
+                            ForEach(model.activeFamily?.homeLocations ?? []) { home in
                                 Text(home.label).tag(Optional(home.id))
                             }
                         }
                         .pickerStyle(.menu)
                         .tint(Theme.accentAmber)
+                        Text(defaultHomeCaption)
+                            .font(Theme.captionFont)
+                            .foregroundStyle(Theme.textSecondary)
+                        if let errorMessage = model.errorMessage {
+                            Text(errorMessage)
+                                .font(Theme.captionFont)
+                                .foregroundStyle(Theme.statusAlert)
+                        }
                         Button("+ Add Home") { showAddHome = true }
                             .font(Theme.buttonFont)
                             .foregroundStyle(Theme.accentAmber)
@@ -114,10 +121,22 @@ struct CurfewSettingsView: View {
             .onChange(of: weeknight) { _, _ in autosaveDefaults() }
             .onChange(of: weekend) { _, _ in autosaveDefaults() }
             .onChange(of: defaultHomeId) { _, newValue in
-                guard hydrated, let teenId = selectedTeenId ?? teens.first?.id else { return }
+                guard hydrated else { return }
                 Task {
-                    await model.saveDefaultHome(teenId: teenId, homeId: newValue)
-                    flashSaved()
+                    let primaryId = model.activeFamily?.homeLocations.first(where: \.isPrimary)?.id
+                    if teens.isEmpty {
+                        await model.saveDefaultHome(teenId: nil, homeId: newValue)
+                    } else if let teenId = selectedTeenId ?? teens.first?.id {
+                        await model.saveDefaultHome(
+                            teenId: teenId,
+                            homeId: DefaultHomePersistence.teenDefaultToSave(selectedHomeId: newValue, primaryHomeId: primaryId)
+                        )
+                    }
+                    if model.errorMessage == nil {
+                        flashSaved()
+                    } else {
+                        load()
+                    }
                 }
             }
             .onChange(of: overrideOn) { _, _ in autosaveOverride() }
@@ -137,6 +156,13 @@ struct CurfewSettingsView: View {
 
     private var teens: [TeenProfile] {
         model.parentTeens
+    }
+
+    private var defaultHomeCaption: String {
+        if teens.isEmpty {
+            return "With no teens yet, this sets the family's primary home and stays saved after relaunch."
+        }
+        return "This default applies to the selected teen. Other teens keep their own default home."
     }
 
     private var selectedTeen: TeenProfile? {
@@ -164,7 +190,11 @@ struct CurfewSettingsView: View {
         let override = selectedTeen.flatMap { model.teenState(for: $0.id)?.overrideClock }
         overrideOn = override != nil
         tonight = date(from: override ?? selectedTeen?.weekendCurfew ?? "23:30")
-        defaultHomeId = selectedTeen?.defaultHomeLocationId
+        let primaryId = model.activeFamily?.homeLocations.first(where: \.isPrimary)?.id
+        defaultHomeId = DefaultHomePersistence.displayedHomeId(
+            teenDefaultId: teens.isEmpty ? nil : selectedTeen?.defaultHomeLocationId,
+            primaryHomeId: primaryId
+        )
         DispatchQueue.main.async { hydrated = true }
     }
 
