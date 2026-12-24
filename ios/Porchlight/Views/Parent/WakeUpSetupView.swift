@@ -43,16 +43,16 @@ struct WakeUpSetupView: View {
                     }
 
                     if model.contactExported {
-                        Text("Contact card saved.")
+                        Text("Contact card shared — make sure you tapped Save in Contacts, then turn on Emergency Bypass.")
                             .font(Theme.captionFont)
                             .foregroundStyle(Theme.statusSafe)
                     } else {
-                        Text("Step 1 is complete only after the share sheet finishes saving or sharing the card.")
+                        Text("Step 1 is complete only after the share sheet hands the card to Contacts or another app.")
                             .font(Theme.captionFont)
                             .foregroundStyle(Theme.textSecondary)
                     }
 
-                    Toggle("I turned on Emergency Bypass in Contacts", isOn: Binding(
+                    Toggle("I saved the contact and turned on Emergency Bypass", isOn: Binding(
                         get: { model.emergencyBypassConfirmed },
                         set: { model.setEmergencyBypassConfirmed($0) }
                     ))

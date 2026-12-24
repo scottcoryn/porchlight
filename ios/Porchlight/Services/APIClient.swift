@@ -164,9 +164,9 @@ final class APIClient {
         request.setValue("Bearer \(SessionStore.accessToken ?? AppConfig.supabaseAnonKey)", forHTTPHeaderField: "Authorization")
         request.setValue("return=minimal", forHTTPHeaderField: "Prefer")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (_, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
-            throw APIError.message("Could not save curfew changes")
+            throw APIError.message(Self.restErrorMessage(from: data, fallback: "Could not save curfew changes"))
         }
     }
 
@@ -175,9 +175,9 @@ final class APIClient {
         request.httpMethod = "DELETE"
         request.setValue(AppConfig.supabaseAnonKey, forHTTPHeaderField: "apikey")
         request.setValue("Bearer \(SessionStore.accessToken ?? AppConfig.supabaseAnonKey)", forHTTPHeaderField: "Authorization")
-        let (_, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
-            throw APIError.message("Could not clear tonight's override")
+            throw APIError.message(Self.restErrorMessage(from: data, fallback: "Could not clear tonight's override"))
         }
     }
 
@@ -189,10 +189,15 @@ final class APIClient {
         request.setValue("Bearer \(SessionStore.accessToken ?? AppConfig.supabaseAnonKey)", forHTTPHeaderField: "Authorization")
         request.setValue("resolution=merge-duplicates,return=minimal", forHTTPHeaderField: "Prefer")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (_, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
-            throw APIError.message("Could not save tonight's override")
+            throw APIError.message(Self.restErrorMessage(from: data, fallback: "Could not save tonight's override"))
         }
+    }
+
+    private static func restErrorMessage(from data: Data, fallback: String) -> String {
+        let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        return (json["message"] as? String) ?? (json["error"] as? String) ?? fallback
     }
 
     static func supabaseURL(_ pathAndQuery: String) -> URL {

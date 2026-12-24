@@ -18,17 +18,19 @@ Deno.serve(async (req) => {
     if (code.length !== 6) return jsonResponse({ error: "Invite code must be 6 characters" }, 400);
 
     const admin = serviceClient();
-    const { data: family } = await admin
+    const { data: family, error: familyError } = await admin
       .from("families")
       .select("*")
       .eq("invite_code", code)
       .maybeSingle();
+    if (familyError) return jsonResponse({ error: familyError.message }, 400);
     if (!family) return jsonResponse({ error: "Invite code not found" }, 404);
 
-    const { data: members } = await admin
+    const { data: members, error: membersError } = await admin
       .from("family_members")
       .select("user_id, role, parent_slot")
       .eq("family_id", family.id);
+    if (membersError) return jsonResponse({ error: membersError.message }, 400);
 
     if ((members ?? []).some((m) => m.user_id === user.id)) {
       return jsonResponse({ family, already_member: true });
@@ -42,20 +44,22 @@ Deno.serve(async (req) => {
       else return jsonResponse({ error: "This family already has two parents" }, 409);
     }
 
-    await admin.from("family_members").insert({
+    const { error: memberError } = await admin.from("family_members").insert({
       family_id: family.id,
       user_id: user.id,
       role,
       parent_slot: parentSlot,
     });
+    if (memberError) return jsonResponse({ error: memberError.message }, 400);
 
     if (role === "teen") {
-      await admin.from("teens").upsert({
+      const { error: teenError } = await admin.from("teens").upsert({
         user_id: user.id,
         family_id: family.id,
         weeknight_curfew: body.weeknight_curfew ?? "22:00",
         weekend_curfew: body.weekend_curfew ?? "23:30",
       });
+      if (teenError) return jsonResponse({ error: teenError.message }, 400);
     }
 
     if (displayName || phone) {

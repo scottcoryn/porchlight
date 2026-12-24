@@ -15,24 +15,27 @@ Deno.serve(async (req) => {
       ? body.display_name.trim()
       : "Parent";
 
-    const { data: existing } = await admin
+    const { data: existing, error: existingError } = await admin
       .from("family_members")
       .select("family_id")
       .eq("user_id", user.id)
       .maybeSingle();
+    if (existingError) return jsonResponse({ error: existingError.message }, 400);
     if (existing) {
       return jsonResponse({ error: "Already in a family" }, 409);
     }
 
     let invite = "";
     for (let attempt = 0; attempt < 8; attempt++) {
-      const { data } = await admin.rpc("generate_invite_code");
+      const { data, error: inviteError } = await admin.rpc("generate_invite_code");
+      if (inviteError) return jsonResponse({ error: inviteError.message }, 400);
       invite = String(data ?? "");
-      const { data: clash } = await admin
+      const { data: clash, error: clashError } = await admin
         .from("families")
         .select("id")
         .eq("invite_code", invite)
         .maybeSingle();
+      if (clashError) return jsonResponse({ error: clashError.message }, 400);
       if (!clash && invite.length === 6) break;
     }
 

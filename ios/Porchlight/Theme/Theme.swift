@@ -486,23 +486,13 @@ struct WelcomeHero: View {
     var height: CGFloat = 300
 
     var body: some View {
-        Color.clear
+        Image("PorchlightHero")
+            .resizable()
+            .scaledToFit()
             .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .overlay {
-                Image("PorchlightHero")
-                    .resizable()
-                    .scaledToFill()
-            }
-            .clipped()
-            .overlay(alignment: .bottom) {
-                LinearGradient(
-                    colors: [PorchlightColor.midnightPorch.opacity(0), PorchlightColor.midnightPorch],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 96)
-            }
+            .frame(maxHeight: min(height, 190))
+            .padding(.horizontal, 16)
+            .safeAreaPadding(.top)
             .accessibilityHidden(true)
     }
 }

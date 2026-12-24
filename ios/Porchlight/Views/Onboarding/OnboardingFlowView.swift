@@ -17,7 +17,7 @@ struct OnboardingFlowView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    WelcomeHero(height: 220)
+                    WelcomeHero(height: 190)
                     VStack(alignment: .leading, spacing: 22) {
                         Text("Set up Porchlight")
                             .font(Theme.titleFont)
