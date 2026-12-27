@@ -69,7 +69,7 @@ final class AppModel: ObservableObject {
             )
             morningReportPushEnabled = demo.morningReportPushEnabled
             morningReportTime = demo.morningReportTime
-        } else if SessionStore.accessToken != nil {
+        } else if SessionStore.hasSession {
             isSignedIn = true
             familyBootstrap = .loading
         }
@@ -206,7 +206,11 @@ final class AppModel: ObservableObject {
     }
 
     func completeLiveSignIn(session: AuthSession) async {
-        SessionStore.save(token: session.token, userId: session.userId, refreshToken: session.refreshToken)
+        guard SessionStore.save(token: session.token, userId: session.userId, refreshToken: session.refreshToken) else {
+            errorMessage = "Porchlight could not save your session securely. Try signing in again."
+            isSignedIn = false
+            return
+        }
         pendingConfirmationEmail = nil
         authSuccessBanner = nil
         clearAuthError()
@@ -233,7 +237,7 @@ final class AppModel: ObservableObject {
             showConfirmationResend = false
             errorMessage = AuthErrorMapper.friendlyCallbackError(rawError)
             keepAuthNoticeOnAppear = true
-            isSignedIn = SessionStore.accessToken != nil && !demoMode
+            isSignedIn = SessionStore.hasSession && !demoMode
             return
         }
 
@@ -328,7 +332,7 @@ final class AppModel: ObservableObject {
             role = nil
             phoneE164 = ""
             liveStates = [:]
-            isSignedIn = SessionStore.accessToken != nil
+            isSignedIn = SessionStore.hasSession
             familyBootstrap = isSignedIn ? .loading : .idle
         }
         refreshWakeUpReady()
@@ -421,7 +425,31 @@ final class AppModel: ObservableObject {
         await notifications.requestAuthorization()
         location.requestPermissions()
         if demoMode { return }
+        await restoreLiveSessionIfNeeded()
+        guard isSignedIn else { return }
         await refreshBootstrap()
+    }
+
+    func restoreLiveSessionIfNeeded() async {
+        guard SessionStore.hasSession else {
+            isSignedIn = false
+            familyBootstrap = .idle
+            return
+        }
+        isSignedIn = true
+        do {
+            _ = try await SessionCoordinator.shared.ensureValidAccessToken()
+        } catch let error as SessionRenewalError where error.isConfirmedInvalidSession {
+            returnToSignIn(message: error.localizedDescription)
+        } catch {
+            // Keep the stored session on transient network or persistence errors.
+        }
+    }
+
+    func returnToSignIn(message: String) {
+        signOut()
+        errorMessage = message
+        keepAuthNoticeOnAppear = true
     }
 
     func refreshBootstrap() async {
@@ -583,6 +611,8 @@ final class AppModel: ObservableObject {
             await refreshLiveActivity()
             refreshWakeUpReady()
             familyBootstrap = .loaded
+        } catch let error as SessionRenewalError where error.isConfirmedInvalidSession {
+            returnToSignIn(message: error.localizedDescription)
         } catch {
             let message = error.localizedDescription
             errorMessage = message
@@ -772,17 +802,19 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func saveTonightOverride(teenId: UUID, clock: String?) async {
+    @discardableResult
+    func saveTonightOverride(teenId: UUID, clock: String?) async -> Bool {
         if demoMode {
             demo.setTonightOverride(clock, teenId: teenId)
-            return
+            return true
         }
-        guard let family else { return }
+        guard let family else { return false }
+        errorMessage = nil
         let nightDate = CurfewEngine.nightDate(now: Date(), timeZone: TimeZone(identifier: family.timezone) ?? .current)
         do {
             if let clock {
                 try await APIClient.shared.restUpsert(
-                    "curfew_overrides",
+                    "curfew_overrides?on_conflict=teen_id,night_date",
                     body: [
                         "teen_id": teenId.uuidString,
                         "night_date": nightDate,
@@ -796,8 +828,10 @@ final class AppModel: ObservableObject {
                 )
             }
             await refreshFamily()
+            return true
         } catch {
             errorMessage = error.localizedDescription
+            return false
         }
     }
 
@@ -1183,8 +1217,8 @@ final class AppModel: ObservableObject {
         let overrides = try await APIClient.shared.restGet("curfew_overrides?night_date=eq.\(nightDate)&select=*") as? [[String: Any]] ?? []
         var next: [UUID: TeenNightState] = [:]
         for teen in teens {
-            let nightRow = nights.first { ($0["teen_id"] as? String) == teen.id.uuidString }
-            let override = overrides.first { ($0["teen_id"] as? String) == teen.id.uuidString }
+            let nightRow = nights.first { ($0["teen_id"] as? String).flatMap(UUID.init(uuidString:)) == teen.id }
+            let override = overrides.first { ($0["teen_id"] as? String).flatMap(UUID.init(uuidString:)) == teen.id }
             let heartbeats = try await APIClient.shared.restGet("heartbeats?teen_id=eq.\(teen.id.uuidString)&select=*&order=recorded_at.desc&limit=1") as? [[String: Any]] ?? []
             let extensions = try await APIClient.shared.restGet("extension_requests?teen_id=eq.\(teen.id.uuidString)&status=eq.pending&select=*") as? [[String: Any]] ?? []
             next[teen.id] = TeenNightState(

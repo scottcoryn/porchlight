@@ -13,6 +13,7 @@ struct CurfewSettingsView: View {
     @State private var showSleepover = false
     @State private var hydrated = false
     @State private var showSaved = false
+    @State private var overrideSaveTask: Task<Void, Never>?
 
     var body: some View {
         NavigationStack {
@@ -209,9 +210,13 @@ struct CurfewSettingsView: View {
 
     private func autosaveOverride() {
         guard hydrated, let teenId = selectedTeenId ?? teens.first?.id else { return }
-        Task {
-            await model.saveTonightOverride(teenId: teenId, clock: overrideOn ? clock(tonight) : nil)
-            flashSaved()
+        let previous = overrideSaveTask
+        let value = overrideOn ? clock(tonight) : nil
+        overrideSaveTask = Task {
+            await previous?.value
+            if await model.saveTonightOverride(teenId: teenId, clock: value) {
+                flashSaved()
+            }
         }
     }
 

@@ -35,6 +35,17 @@ enum AuthRedirect {
 final class APIClient {
     static let shared = APIClient()
 
+    private let transport: HTTPPerforming
+    private let coordinator: SessionCoordinator
+
+    init(
+        transport: HTTPPerforming = URLSession.shared,
+        coordinator: SessionCoordinator = .shared
+    ) {
+        self.transport = transport
+        self.coordinator = coordinator
+    }
+
     func signUp(email: String, password: String, displayName: String) async throws -> SignUpResult {
         let json = try await authJSON(path: "signup", body: [
             "email": email,
@@ -86,7 +97,7 @@ final class APIClient {
         request.setValue(AppConfig.supabaseAnonKey, forHTTPHeaderField: "apikey")
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await transport.data(for: request)
             let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
             if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
                 throw AuthErrorMapper.error(from: json, status: http.statusCode)
@@ -117,17 +128,16 @@ final class APIClient {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(AppConfig.supabaseAnonKey, forHTTPHeaderField: "apikey")
-        if let token = SessionStore.accessToken {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await authorizedData(for: request)
             let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
             if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
                 throw APIError.message(json["error"] as? String ?? "Request failed")
             }
             return json
+        } catch let error as SessionRenewalError {
+            throw error
         } catch let error as APIError {
             throw error
         } catch let error as URLError {
@@ -138,9 +148,8 @@ final class APIClient {
     func restGet(_ path: String) async throws -> Any {
         var request = URLRequest(url: Self.supabaseURL("rest/v1/\(path)"))
         request.setValue(AppConfig.supabaseAnonKey, forHTTPHeaderField: "apikey")
-        request.setValue("Bearer \(SessionStore.accessToken ?? AppConfig.supabaseAnonKey)", forHTTPHeaderField: "Authorization")
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await authorizedData(for: request)
             let json = try JSONSerialization.jsonObject(with: data)
             if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
                 let message = (json as? [String: Any])?["message"] as? String
@@ -149,6 +158,8 @@ final class APIClient {
                 throw APIError.message(message)
             }
             return json
+        } catch let error as SessionRenewalError {
+            throw error
         } catch let error as APIError {
             throw error
         } catch let error as URLError {
@@ -161,9 +172,8 @@ final class APIClient {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(AppConfig.supabaseAnonKey, forHTTPHeaderField: "apikey")
-        request.setValue("Bearer \(SessionStore.accessToken ?? AppConfig.supabaseAnonKey)", forHTTPHeaderField: "Authorization")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await authorizedData(for: request)
         let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
         if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
             throw APIError.message(Self.restErrorMessage(from: data, fallback: "Could not save wake-up phone"))
@@ -176,10 +186,9 @@ final class APIClient {
         request.httpMethod = "PATCH"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(AppConfig.supabaseAnonKey, forHTTPHeaderField: "apikey")
-        request.setValue("Bearer \(SessionStore.accessToken ?? AppConfig.supabaseAnonKey)", forHTTPHeaderField: "Authorization")
         request.setValue("return=minimal", forHTTPHeaderField: "Prefer")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await authorizedData(for: request)
         if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
             throw APIError.message(Self.restErrorMessage(from: data, fallback: "Could not save curfew changes"))
         }
@@ -189,8 +198,7 @@ final class APIClient {
         var request = URLRequest(url: Self.supabaseURL("rest/v1/\(path)"))
         request.httpMethod = "DELETE"
         request.setValue(AppConfig.supabaseAnonKey, forHTTPHeaderField: "apikey")
-        request.setValue("Bearer \(SessionStore.accessToken ?? AppConfig.supabaseAnonKey)", forHTTPHeaderField: "Authorization")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await authorizedData(for: request)
         if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
             throw APIError.message(Self.restErrorMessage(from: data, fallback: "Could not clear tonight's override"))
         }
@@ -201,12 +209,34 @@ final class APIClient {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(AppConfig.supabaseAnonKey, forHTTPHeaderField: "apikey")
-        request.setValue("Bearer \(SessionStore.accessToken ?? AppConfig.supabaseAnonKey)", forHTTPHeaderField: "Authorization")
         request.setValue("resolution=merge-duplicates,return=minimal", forHTTPHeaderField: "Prefer")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await authorizedData(for: request)
         if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
             throw APIError.message(Self.restErrorMessage(from: data, fallback: "Could not save tonight's override"))
+        }
+    }
+
+    func authorizedData(for request: URLRequest) async throws -> (Data, URLResponse) {
+        var authorized = request
+        let token = try await coordinator.ensureValidAccessToken()
+        authorized.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let first = try await perform(authorized)
+        let status = (first.1 as? HTTPURLResponse)?.statusCode ?? 0
+        guard SessionCoordinator.isExpiredAccessFailure(status: status, data: first.0) else {
+            return first
+        }
+        let refreshed = try await coordinator.refresh()
+        var retry = request
+        retry.setValue("Bearer \(refreshed.token)", forHTTPHeaderField: "Authorization")
+        return try await perform(retry)
+    }
+
+    private func perform(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        do {
+            return try await transport.data(for: request)
+        } catch let error as URLError {
+            throw AuthErrorMapper.networkError(error)
         }
     }
 
@@ -227,7 +257,7 @@ final class APIClient {
         request.setValue(AppConfig.supabaseAnonKey, forHTTPHeaderField: "apikey")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await transport.data(for: request)
             let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
             if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
                 throw AuthErrorMapper.error(from: json, status: http.statusCode)
@@ -240,7 +270,7 @@ final class APIClient {
         }
     }
 
-    private static func authURL(_ path: String, redirect: Bool = false) -> URL {
+    static func authURL(_ path: String, redirect: Bool = false) -> URL {
         let base = AppConfig.supabaseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         var urlString = "\(base)/auth/v1/\(path)"
         if redirect {

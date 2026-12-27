@@ -34,6 +34,7 @@ struct RootView: View {
 }
 
 struct BootstrapStatusView: View {
+    @EnvironmentObject private var model: AppModel
     var message: String?
     var retry: (() -> Void)?
 
@@ -56,6 +57,8 @@ struct BootstrapStatusView: View {
                 if let retry {
                     Button("Try again", action: retry)
                         .buttonStyle(PorchButtonStyle())
+                    Button("Use Demo Mode") { model.signInDemo(role: .parent) }
+                    Button("Sign in again") { model.signOut() }
                 }
             } else {
                 ProgressView()
