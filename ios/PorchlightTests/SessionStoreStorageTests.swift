@@ -3,7 +3,47 @@ import XCTest
 
 final class SessionStoreStorageTests: XCTestCase {
     private let userId = "11111111-1111-1111-1111-111111111111"
+    private let startTimeout: TimeInterval = 2.0
     private let interleavingTimeout: TimeInterval = 1.0
+
+    func testPausedPersistAndSignOutClearsMemoryAndKeychain() async throws {
+        let keychain = PausableSessionKeychain()
+        let store = SessionStore(keychain: keychain)
+        XCTAssertTrue(store.save(token: "access-old", userId: userId, refreshToken: "refresh-old"))
+        let started = store.currentGeneration
+
+        let writeGate = StorageGate()
+        keychain.pauseWrites(with: writeGate)
+        let persistTask = Task.detached {
+            store.persist(
+                StoredSession(accessToken: "access-stale", refreshToken: "refresh-stale", userId: self.userId),
+                ifGeneration: started
+            )
+        }
+        let enteredWrite = await writeGate.waitUntilEntered(timeout: startTimeout)
+        XCTAssertTrue(enteredWrite, "Stale persist never reached the paused Keychain write")
+
+        let clearStarted = CompletionFlag()
+        let clearFinished = CompletionFlag()
+        let clearTask = Task.detached {
+            clearStarted.mark()
+            store.clear()
+            clearFinished.mark()
+        }
+        let didStartClear = await clearStarted.wait(timeout: startTimeout)
+        XCTAssertTrue(didStartClear, "Sign-out task never started")
+
+        let clearCompletedDuringPausedWrite = await clearFinished.wait(timeout: interleavingTimeout)
+        writeGate.release()
+        _ = await persistTask.value
+        await clearTask.value
+
+        assertSignedOut(store, keychain: keychain)
+        XCTAssertTrue(
+            clearCompletedDuringPausedWrite || clearFinished.isMarked,
+            "Sign-out started but did not finish after the paused persist was released"
+        )
+    }
 
     func testStaleRepairDoesNotDeleteCredentialsFromLaterSignIn() async throws {
         let keychain = PausableSessionKeychain()
@@ -13,49 +53,45 @@ final class SessionStoreStorageTests: XCTestCase {
 
         let writeGate = StorageGate()
         keychain.pauseWrites(with: writeGate)
-        let persistFinished = CompletionFlag()
         let persistTask = Task.detached {
-            let persisted = store.persist(
+            store.persist(
                 StoredSession(accessToken: "access-stale", refreshToken: "refresh-stale", userId: self.userId),
                 ifGeneration: started
             )
-            persistFinished.mark()
-            return persisted
         }
-        let enteredWrite = await writeGate.waitUntilEntered(timeout: interleavingTimeout)
+        let enteredWrite = await writeGate.waitUntilEntered(timeout: startTimeout)
         XCTAssertTrue(enteredWrite, "Stale persist never reached the paused Keychain write")
 
+        let clearStarted = CompletionFlag()
         let clearFinished = CompletionFlag()
         let clearTask = Task.detached {
+            clearStarted.mark()
             store.clear()
             clearFinished.mark()
         }
+        let didStartClear = await clearStarted.wait(timeout: startTimeout)
+        XCTAssertTrue(didStartClear, "Sign-out task never started")
         let clearCompletedDuringPausedWrite = await clearFinished.wait(timeout: interleavingTimeout)
 
         if clearCompletedDuringPausedWrite {
-            // Pre-fix persist releases the store lock before Keychain writes, so
-            // sign-out can finish while the stale write is paused. Force the
-            // later repair to run after a new sign-in.
             let deleteGate = StorageGate()
             keychain.pauseDeletes(with: deleteGate)
             writeGate.release()
-            let enteredRepairDelete = await deleteGate.waitUntilEntered(timeout: interleavingTimeout)
+            let enteredRepairDelete = await deleteGate.waitUntilEntered(timeout: startTimeout)
             XCTAssertTrue(enteredRepairDelete, "Stale persist never reached repair delete after sign-out")
 
             XCTAssertTrue(store.save(token: "access-new", userId: userId, refreshToken: "refresh-new"))
             deleteGate.release()
         } else {
-            // Fixed persist holds the store lock across writes and repair, so
-            // sign-out cannot complete until the paused write is released.
             writeGate.release()
         }
 
         _ = await persistTask.value
         await clearTask.value
         if !clearCompletedDuringPausedWrite {
+            assertSignedOut(store, keychain: keychain)
             XCTAssertTrue(store.save(token: "access-new", userId: userId, refreshToken: "refresh-new"))
         }
-
         assertSignedIn(store, keychain: keychain, access: "access-new", refresh: "refresh-new")
         XCTAssertNotEqual(store.accessToken, "access-stale")
         XCTAssertNotEqual(keychain.read(account: "access_token"), "access-stale")
@@ -71,29 +107,29 @@ final class SessionStoreStorageTests: XCTestCase {
         let clearTask = Task.detached {
             store.clear()
         }
-        let enteredDelete = await deleteGate.waitUntilEntered(timeout: interleavingTimeout)
+        let enteredDelete = await deleteGate.waitUntilEntered(timeout: startTimeout)
         XCTAssertTrue(enteredDelete, "Sign-out never reached the paused Keychain delete")
 
         let writeGate = StorageGate()
         keychain.pauseWrites(with: writeGate)
+        let saveStarted = CompletionFlag()
         let saveFinished = CompletionFlag()
         let saveTask = Task.detached {
+            saveStarted.mark()
             let saved = store.save(token: "access-new", userId: self.userId, refreshToken: "refresh-new")
             saveFinished.mark()
             return saved
         }
+        let didStartSave = await saveStarted.wait(timeout: startTimeout)
+        XCTAssertTrue(didStartSave, "Competing save task never started")
         let saveBeganDuringPausedDelete = await writeGate.waitUntilEntered(timeout: interleavingTimeout)
 
         if saveBeganDuringPausedDelete {
-            // Pre-fix clear deletes after unlocking, so the competing save can
-            // start and finish before the delayed delete runs.
             writeGate.release()
-            let saveCompletedDuringPausedDelete = await saveFinished.wait(timeout: interleavingTimeout)
+            let saveCompletedDuringPausedDelete = await saveFinished.wait(timeout: startTimeout)
             XCTAssertTrue(saveCompletedDuringPausedDelete, "Competing save began but did not finish before the delayed clear delete")
             deleteGate.release()
         } else {
-            // Fixed clear holds the store lock across deletes, so the competing
-            // save cannot begin until the paused delete is released.
             deleteGate.release()
             writeGate.release()
         }
@@ -102,6 +138,16 @@ final class SessionStoreStorageTests: XCTestCase {
         let saved = await saveTask.value
         XCTAssertTrue(saved)
         assertSignedIn(store, keychain: keychain, access: "access-new", refresh: "refresh-new")
+    }
+
+    private func assertSignedOut(_ store: SessionStore, keychain: PausableSessionKeychain) {
+        XCTAssertFalse(store.hasSession)
+        XCTAssertNil(store.accessToken)
+        XCTAssertNil(store.refreshToken)
+        XCTAssertNil(store.userId)
+        XCTAssertNil(keychain.read(account: "access_token"))
+        XCTAssertNil(keychain.read(account: "refresh_token"))
+        XCTAssertNil(keychain.read(account: "user_id"))
     }
 
     private func assertSignedIn(
@@ -124,6 +170,12 @@ private final class CompletionFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var completed = false
 
+    var isMarked: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return completed
+    }
+
     func mark() {
         lock.lock()
         completed = true
@@ -133,16 +185,10 @@ private final class CompletionFlag: @unchecked Sendable {
     func wait(timeout: TimeInterval) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            lock.lock()
-            let done = completed
-            lock.unlock()
-            if done { return true }
+            if isMarked { return true }
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
-        lock.lock()
-        let done = completed
-        lock.unlock()
-        return done
+        return isMarked
     }
 }
 
@@ -200,7 +246,6 @@ private final class StorageGate: @unchecked Sendable {
     private let lock = NSLock()
     private var entered = false
     private var released = false
-    private var enteredContinuation: CheckedContinuation<Void, Never>?
     private var pauseContinuation: CheckedContinuation<Void, Never>?
 
     func waitUntilEntered(timeout: TimeInterval) async -> Bool {
@@ -222,8 +267,6 @@ private final class StorageGate: @unchecked Sendable {
         await withCheckedContinuation { continuation in
             lock.lock()
             entered = true
-            enteredContinuation?.resume()
-            enteredContinuation = nil
             if released {
                 lock.unlock()
                 continuation.resume()
