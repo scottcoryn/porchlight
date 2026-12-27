@@ -441,8 +441,10 @@ final class AppModel: ObservableObject {
             _ = try await SessionCoordinator.shared.ensureValidAccessToken()
         } catch let error as SessionRenewalError where error.isConfirmedInvalidSession {
             returnToSignIn(message: error.localizedDescription)
+        } catch SessionRenewalError.superseded {
+            return
         } catch {
-            // Keep the stored session on transient network or persistence errors.
+            // Keep the stored session on transient, unexpected, or persistence errors.
         }
     }
 
@@ -613,6 +615,8 @@ final class AppModel: ObservableObject {
             familyBootstrap = .loaded
         } catch let error as SessionRenewalError where error.isConfirmedInvalidSession {
             returnToSignIn(message: error.localizedDescription)
+        } catch SessionRenewalError.superseded {
+            return
         } catch {
             let message = error.localizedDescription
             errorMessage = message

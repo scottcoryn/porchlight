@@ -3,6 +3,8 @@ import Foundation
 enum SessionRenewalError: LocalizedError, Equatable {
     case missingSession
     case invalidSession
+    case unexpectedResponse
+    case superseded
     case transient(String)
     case persistenceFailed
     case missingAccessToken
@@ -11,6 +13,10 @@ enum SessionRenewalError: LocalizedError, Equatable {
         switch self {
         case .missingSession, .invalidSession:
             return "Your session expired. Sign in again."
+        case .unexpectedResponse:
+            return "Porchlight could not renew your session. Try again."
+        case .superseded:
+            return "Sign in to continue."
         case .transient(let message):
             return message
         case .persistenceFailed:
@@ -114,6 +120,7 @@ actor SessionCoordinator {
     }
 
     private func performRefresh() async throws -> AuthSession {
+        let startedGeneration = store.currentGeneration
         guard let refreshToken = store.refreshToken, !refreshToken.isEmpty else {
             throw SessionRenewalError.invalidSession
         }
@@ -134,6 +141,8 @@ actor SessionCoordinator {
             throw SessionRenewalError.transient("Couldn't reach Porchlight right now. Check your internet connection and try again.")
         }
 
+        try throwIfSuperseded(startedGeneration)
+
         let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 408 || status == 429 || status >= 500 {
@@ -149,18 +158,28 @@ actor SessionCoordinator {
         }
 
         guard let access = json["access_token"] as? String, !access.isEmpty else {
-            throw SessionRenewalError.invalidSession
+            throw SessionRenewalError.unexpectedResponse
         }
         let userId = (json["user"] as? [String: Any])?["id"] as? String ?? store.userId
         guard let userId, !userId.isEmpty else {
-            throw SessionRenewalError.invalidSession
+            throw SessionRenewalError.unexpectedResponse
         }
         let rotatedRefresh = (json["refresh_token"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? refreshToken
         let session = AuthSession(token: access, refreshToken: rotatedRefresh, userId: userId)
         let stored = StoredSession(accessToken: access, refreshToken: rotatedRefresh, userId: userId)
-        store.remember(stored)
-        _ = store.persist(stored)
+        try throwIfSuperseded(startedGeneration)
+        guard store.remember(stored, ifGeneration: startedGeneration) else {
+            throw SessionRenewalError.superseded
+        }
+        _ = store.persist(stored, ifGeneration: startedGeneration)
+        try throwIfSuperseded(startedGeneration)
         return session
+    }
+
+    private func throwIfSuperseded(_ startedGeneration: UInt64) throws {
+        if store.currentGeneration != startedGeneration {
+            throw SessionRenewalError.superseded
+        }
     }
 
     static func isConfirmedInvalidRefresh(json: [String: Any], status: Int) -> Bool {

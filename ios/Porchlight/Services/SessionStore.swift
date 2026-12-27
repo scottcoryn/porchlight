@@ -81,7 +81,14 @@ final class SessionStore: @unchecked Sendable {
     private let keychain: SessionKeychain
     private let lock = NSLock()
     private var overlay: StoredSession?
+    private var generation: UInt64 = 0
     private(set) var lastPersistSucceeded = true
+
+    var currentGeneration: UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return generation
+    }
 
     init(keychain: SessionKeychain = SystemSessionKeychain()) {
         self.keychain = keychain
@@ -132,15 +139,19 @@ final class SessionStore: @unchecked Sendable {
     /// Persist a newly issued session. Memory is updated only after Keychain writes succeed.
     @discardableResult
     func save(token: String, userId: String, refreshToken: String? = nil) -> Bool {
+        lock.lock()
+        generation += 1
+        let started = generation
+        lock.unlock()
         let session = StoredSession(
             accessToken: token,
             refreshToken: refreshToken?.isEmpty == false ? refreshToken : self.refreshToken,
             userId: userId
         )
-        let persisted = persist(session)
+        let persisted = persist(session, ifGeneration: started)
         lock.lock()
         lastPersistSucceeded = persisted
-        if persisted {
+        if persisted, generation == started {
             overlay = session
         }
         lock.unlock()
@@ -148,16 +159,26 @@ final class SessionStore: @unchecked Sendable {
     }
 
     /// Keep a rotated session usable in this process even if Keychain persistence failed.
-    func remember(_ session: StoredSession) {
+    @discardableResult
+    func remember(_ session: StoredSession, ifGeneration expected: UInt64? = nil) -> Bool {
         lock.lock()
+        defer { lock.unlock() }
+        if let expected, generation != expected {
+            return false
+        }
         overlay = session
-        lock.unlock()
+        return true
     }
 
     @discardableResult
-    func persist(_ session: StoredSession) -> Bool {
+    func persist(_ session: StoredSession, ifGeneration expected: UInt64? = nil) -> Bool {
         lock.lock()
+        if let expected, generation != expected {
+            lock.unlock()
+            return false
+        }
         let previous = snapshotLocked()
+        let started = generation
         lock.unlock()
 
         var wrote = keychain.write(account: "access_token", value: session.accessToken)
@@ -171,6 +192,12 @@ final class SessionStore: @unchecked Sendable {
         }
 
         lock.lock()
+        if generation != started || (expected != nil && generation != expected) {
+            let current = overlay
+            lock.unlock()
+            reapply(current)
+            return false
+        }
         lastPersistSucceeded = wrote
         if wrote {
             overlay = session
@@ -181,12 +208,11 @@ final class SessionStore: @unchecked Sendable {
 
     func clear() {
         lock.lock()
+        generation += 1
         overlay = nil
         lastPersistSucceeded = true
         lock.unlock()
-        keychain.delete(account: "access_token")
-        keychain.delete(account: "refresh_token")
-        keychain.delete(account: "user_id")
+        deleteStoredCredentials()
     }
 
     private func snapshotLocked() -> StoredSession? {
@@ -208,6 +234,20 @@ final class SessionStore: @unchecked Sendable {
             restored = keychain.write(account: "refresh_token", value: refreshToken) && restored
         }
         return restored
+    }
+
+    private func reapply(_ session: StoredSession?) {
+        if let session {
+            _ = restore(session)
+        } else {
+            deleteStoredCredentials()
+        }
+    }
+
+    private func deleteStoredCredentials() {
+        keychain.delete(account: "access_token")
+        keychain.delete(account: "refresh_token")
+        keychain.delete(account: "user_id")
     }
 }
 

@@ -190,6 +190,85 @@ final class SessionRenewalTests: XCTestCase {
         XCTAssertFalse(env.transport.authorizationHeaders.contains("Bearer \(AppConfig.supabaseAnonKey)"))
     }
 
+    func testPausedRefreshDoesNotRestoreSessionAfterSignOut() async throws {
+        let env = makeEnvironment(
+            accessToken: jwt(exp: now.addingTimeInterval(-10)),
+            refreshToken: "refresh-old"
+        )
+        let gate = RefreshGate()
+        env.transport.refreshGate = gate
+        env.transport.refreshResult = .success(
+            refreshPayload(access: jwt(exp: now.addingTimeInterval(3600)), refresh: "refresh-new")
+        )
+
+        let refreshTask = Task { try await env.coordinator.refresh() }
+        await gate.waitUntilEntered()
+        env.store.clear()
+        gate.release()
+
+        do {
+            _ = try await refreshTask.value
+            XCTFail("Expected the stale refresh to be discarded after sign-out")
+        } catch let error as SessionRenewalError {
+            XCTAssertEqual(error, .superseded)
+        }
+        XCTAssertFalse(env.store.hasSession)
+        XCTAssertNil(env.store.accessToken)
+        XCTAssertNil(env.store.refreshToken)
+        XCTAssertNil(env.store.userId)
+        XCTAssertEqual(env.transport.refreshCount, 1)
+    }
+
+    func testPausedRefreshDoesNotOverwriteSubsequentSignIn() async throws {
+        let env = makeEnvironment(
+            accessToken: jwt(exp: now.addingTimeInterval(-10)),
+            refreshToken: "refresh-old"
+        )
+        let gate = RefreshGate()
+        env.transport.refreshGate = gate
+        let staleAccess = jwt(exp: now.addingTimeInterval(3600))
+        env.transport.refreshResult = .success(refreshPayload(access: staleAccess, refresh: "refresh-stale"))
+
+        let refreshTask = Task { try await env.coordinator.refresh() }
+        await gate.waitUntilEntered()
+        env.store.clear()
+        let signedInAccess = jwt(exp: now.addingTimeInterval(7200))
+        XCTAssertTrue(env.store.save(token: signedInAccess, userId: userId, refreshToken: "refresh-signed-in"))
+        gate.release()
+
+        do {
+            _ = try await refreshTask.value
+            XCTFail("Expected the stale refresh to be discarded after a later sign-in")
+        } catch let error as SessionRenewalError {
+            XCTAssertEqual(error, .superseded)
+        }
+        XCTAssertEqual(env.store.accessToken, signedInAccess)
+        XCTAssertEqual(env.store.refreshToken, "refresh-signed-in")
+        XCTAssertEqual(env.store.userId, userId)
+        XCTAssertNotEqual(env.store.accessToken, staleAccess)
+    }
+
+    func testSuccessfulRefreshMissingAccessTokenIsUnexpectedAndPreservesSession() async throws {
+        let expired = jwt(exp: now.addingTimeInterval(-10))
+        let env = makeEnvironment(accessToken: expired, refreshToken: "refresh-old")
+        env.transport.refreshResult = .success((200, [
+            "token_type": "bearer",
+            "refresh_token": "refresh-new"
+        ]))
+
+        do {
+            _ = try await env.coordinator.refresh()
+            XCTFail("Expected a malformed refresh response to fail")
+        } catch let error as SessionRenewalError {
+            XCTAssertEqual(error, .unexpectedResponse)
+            XCTAssertFalse(error.isConfirmedInvalidSession)
+        }
+        XCTAssertEqual(env.store.accessToken, expired)
+        XCTAssertEqual(env.store.refreshToken, "refresh-old")
+        XCTAssertEqual(env.store.userId, userId)
+        XCTAssertTrue(env.store.hasSession)
+    }
+
     func testSystemKeychainRoundTripUsesAfterFirstUnlockAccessibility() {
         let service = "com.scottcoryn.porchlight.tests.\(UUID().uuidString)"
         let keychain = SystemSessionKeychain(service: service)
@@ -263,11 +342,57 @@ private final class MemorySessionKeychain: SessionKeychain {
     }
 }
 
+private final class RefreshGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entered = false
+    private var released = false
+    private var enteredContinuation: CheckedContinuation<Void, Never>?
+    private var pauseContinuation: CheckedContinuation<Void, Never>?
+
+    func waitUntilEntered() async {
+        await withCheckedContinuation { continuation in
+            lock.lock()
+            if entered {
+                lock.unlock()
+                continuation.resume()
+            } else {
+                enteredContinuation = continuation
+                lock.unlock()
+            }
+        }
+    }
+
+    func enterAndWait() async {
+        await withCheckedContinuation { continuation in
+            lock.lock()
+            entered = true
+            enteredContinuation?.resume()
+            enteredContinuation = nil
+            if released {
+                lock.unlock()
+                continuation.resume()
+            } else {
+                pauseContinuation = continuation
+                lock.unlock()
+            }
+        }
+    }
+
+    func release() {
+        lock.lock()
+        released = true
+        pauseContinuation?.resume()
+        pauseContinuation = nil
+        lock.unlock()
+    }
+}
+
 private final class StubAuthTransport: HTTPPerforming, @unchecked Sendable {
     var refreshResult: Result<(Int, Any), Error> = .failure(URLError(.badServerResponse))
     var restResult: Result<(Int, Any), Error> = .success((200, []))
     var restQueue: [Result<(Int, Any), Error>] = []
     var refreshDelayNanoseconds: UInt64 = 0
+    var refreshGate: RefreshGate?
 
     private let lock = NSLock()
     private(set) var requests: [URLRequest] = []
@@ -298,6 +423,9 @@ private final class StubAuthTransport: HTTPPerforming, @unchecked Sendable {
         let url = request.url?.absoluteString ?? ""
         let result: Result<(Int, Any), Error>
         if url.contains("grant_type=refresh_token") {
+            if let refreshGate {
+                await refreshGate.enterAndWait()
+            }
             if refreshDelayNanoseconds > 0 {
                 try await Task.sleep(nanoseconds: refreshDelayNanoseconds)
             }
