@@ -116,7 +116,7 @@ final class SessionStore: @unchecked Sendable {
     var refreshToken: String? {
         lock.lock()
         defer { lock.unlock() }
-        return overlay?.refreshToken ?? keychain.read(account: "refresh_token")
+        return overlay?.refreshToken ?? storedRefreshTokenLocked()
     }
 
     var userId: String? {
@@ -140,21 +140,19 @@ final class SessionStore: @unchecked Sendable {
     @discardableResult
     func save(token: String, userId: String, refreshToken: String? = nil) -> Bool {
         lock.lock()
+        defer { lock.unlock() }
         generation += 1
         let started = generation
-        lock.unlock()
         let session = StoredSession(
             accessToken: token,
-            refreshToken: refreshToken?.isEmpty == false ? refreshToken : self.refreshToken,
+            refreshToken: refreshToken?.isEmpty == false ? refreshToken : storedRefreshTokenLocked(),
             userId: userId
         )
-        let persisted = persist(session, ifGeneration: started)
-        lock.lock()
+        let persisted = persistLocked(session, ifGeneration: started)
         lastPersistSucceeded = persisted
-        if persisted, generation == started {
+        if persisted {
             overlay = session
         }
-        lock.unlock()
         return persisted
     }
 
@@ -173,13 +171,25 @@ final class SessionStore: @unchecked Sendable {
     @discardableResult
     func persist(_ session: StoredSession, ifGeneration expected: UInt64? = nil) -> Bool {
         lock.lock()
+        defer { lock.unlock() }
+        return persistLocked(session, ifGeneration: expected)
+    }
+
+    func clear() {
+        lock.lock()
+        defer { lock.unlock() }
+        generation += 1
+        overlay = nil
+        lastPersistSucceeded = true
+        deleteStoredCredentialsLocked()
+    }
+
+    private func persistLocked(_ session: StoredSession, ifGeneration expected: UInt64?) -> Bool {
         if let expected, generation != expected {
-            lock.unlock()
             return false
         }
         let previous = snapshotLocked()
         let started = generation
-        lock.unlock()
 
         var wrote = keychain.write(account: "access_token", value: session.accessToken)
         wrote = keychain.write(account: "user_id", value: session.userId) && wrote
@@ -188,31 +198,18 @@ final class SessionStore: @unchecked Sendable {
         }
 
         if !wrote, let previous {
-            _ = restore(previous)
+            _ = restoreLocked(previous)
         }
 
-        lock.lock()
         if generation != started || (expected != nil && generation != expected) {
-            let current = overlay
-            lock.unlock()
-            reapply(current)
+            reapplyLocked(overlay)
             return false
         }
         lastPersistSucceeded = wrote
         if wrote {
             overlay = session
         }
-        lock.unlock()
         return wrote
-    }
-
-    func clear() {
-        lock.lock()
-        generation += 1
-        overlay = nil
-        lastPersistSucceeded = true
-        lock.unlock()
-        deleteStoredCredentials()
     }
 
     private func snapshotLocked() -> StoredSession? {
@@ -227,7 +224,11 @@ final class SessionStore: @unchecked Sendable {
         )
     }
 
-    private func restore(_ session: StoredSession) -> Bool {
+    private func storedRefreshTokenLocked() -> String? {
+        overlay?.refreshToken ?? keychain.read(account: "refresh_token")
+    }
+
+    private func restoreLocked(_ session: StoredSession) -> Bool {
         var restored = keychain.write(account: "access_token", value: session.accessToken)
         restored = keychain.write(account: "user_id", value: session.userId) && restored
         if let refreshToken = session.refreshToken, !refreshToken.isEmpty {
@@ -236,15 +237,15 @@ final class SessionStore: @unchecked Sendable {
         return restored
     }
 
-    private func reapply(_ session: StoredSession?) {
+    private func reapplyLocked(_ session: StoredSession?) {
         if let session {
-            _ = restore(session)
+            _ = restoreLocked(session)
         } else {
-            deleteStoredCredentials()
+            deleteStoredCredentialsLocked()
         }
     }
 
-    private func deleteStoredCredentials() {
+    private func deleteStoredCredentialsLocked() {
         keychain.delete(account: "access_token")
         keychain.delete(account: "refresh_token")
         keychain.delete(account: "user_id")
