@@ -3,6 +3,57 @@ import CoreLocation
 import Foundation
 import UIKit
 
+protocol LocationClock {
+    var now: Date { get }
+}
+
+struct SystemLocationClock: LocationClock {
+    var now: Date { Date() }
+}
+
+protocol LocationManaging: AnyObject {
+    var delegate: CLLocationManagerDelegate? { get set }
+    var monitoredRegions: Set<CLRegion> { get }
+    var authorizationStatus: CLAuthorizationStatus { get }
+    var allowsBackgroundLocationUpdates: Bool { get set }
+    var pausesLocationUpdatesAutomatically: Bool { get set }
+    var desiredAccuracy: CLLocationAccuracy { get set }
+    var activityType: CLActivityType { get set }
+
+    func requestAlwaysAuthorization()
+    func startMonitoringSignificantLocationChanges()
+    func stopMonitoringSignificantLocationChanges()
+    func startUpdatingHeading()
+    func stopUpdatingHeading()
+    func startMonitoring(for region: CLRegion)
+    func stopMonitoring(for region: CLRegion)
+    func requestLocation()
+}
+
+extension CLLocationManager: LocationManaging {}
+
+protocol WindowScheduling: AnyObject {
+    func schedule(at date: Date, now: Date, work: @escaping () -> Void)
+    func cancel()
+}
+
+final class TimerWindowScheduler: WindowScheduling {
+    private var timer: Timer?
+
+    func schedule(at date: Date, now: Date, work: @escaping () -> Void) {
+        cancel()
+        let interval = max(date.timeIntervalSince(now), 0)
+        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { _ in
+            work()
+        }
+    }
+
+    func cancel() {
+        timer?.invalidate()
+        timer = nil
+    }
+}
+
 @MainActor
 final class LocationService: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published var lastSample: HeartbeatSample?
@@ -10,7 +61,9 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
     @Published var headingHome = false
     @Published var distanceToHome: Double?
 
-    private let manager = CLLocationManager()
+    private let manager: LocationManaging
+    private let clock: LocationClock
+    private let scheduler: WindowScheduling
     private var home: Coordinate?
     private var radius: Double = 150
     private var trackingMode: TrackingMode = .alwaysOn
@@ -21,7 +74,26 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
     var onHeartbeat: ((HeartbeatSample) -> Void)?
 
     override init() {
+        self.manager = CLLocationManager()
+        self.clock = SystemLocationClock()
+        self.scheduler = TimerWindowScheduler()
         super.init()
+        configureManager()
+    }
+
+    init(
+        manager: LocationManaging,
+        clock: LocationClock,
+        scheduler: WindowScheduling
+    ) {
+        self.manager = manager
+        self.clock = clock
+        self.scheduler = scheduler
+        super.init()
+        configureManager()
+    }
+
+    private func configureManager() {
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
         let backgroundModes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String] ?? []
@@ -73,8 +145,13 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
         applyTrackingPolicy()
     }
 
+    func reevaluateTrackingPolicy() {
+        applyTrackingPolicy()
+    }
+
     private func applyTrackingPolicy() {
         guard let home else { return }
+        scheduler.cancel()
         let teen = TeenProfile(
             id: UUID(),
             displayName: "Teen",
@@ -85,10 +162,12 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
             privacyWindowMinutes: privacyWindowMinutes,
             alertOnLeaveAfterArrival: alertOnLeaveAfterArrival
         )
+        let now = clock.now
+        let resolvedCurfew = curfewAt ?? Date.distantFuture
         let shouldMonitor = DestinationResolver.shouldMonitorLocation(
             teen: teen,
-            now: Date(),
-            curfewAt: curfewAt ?? Date.distantFuture,
+            now: now,
+            curfewAt: resolvedCurfew,
             arrivedAt: arrivedAt
         )
         manager.stopMonitoringSignificantLocationChanges()
@@ -106,10 +185,20 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
             manager.requestLocation()
         } else if arrivedAt != nil && alertOnLeaveAfterArrival {
             manager.startMonitoring(for: region)
+        } else if trackingMode == .curfewWindow, arrivedAt == nil {
+            let windowStart = resolvedCurfew.addingTimeInterval(TimeInterval(-privacyWindowMinutes * 60))
+            if now < windowStart {
+                scheduler.schedule(at: windowStart, now: now) { [weak self] in
+                    MainActor.assumeIsolated {
+                        self?.applyTrackingPolicy()
+                    }
+                }
+            }
         }
     }
 
     func stopMonitoring() {
+        scheduler.cancel()
         manager.stopMonitoringSignificantLocationChanges()
         manager.stopUpdatingHeading()
         for region in manager.monitoredRegions {
@@ -145,7 +234,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
             distanceToHome = CurfewEngine.distanceMeters(from: coordinate, to: home)
         }
         let sample = HeartbeatSample(
-            recordedAt: Date(),
+            recordedAt: clock.now,
             coordinate: coordinate,
             previous: previous,
             heading: location.course >= 0 ? location.course : lastSample?.heading,
@@ -163,7 +252,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
 
     private func publishHeartbeat(locationEnabled: Bool) {
         let sample = HeartbeatSample(
-            recordedAt: Date(),
+            recordedAt: clock.now,
             coordinate: lastSample?.coordinate,
             previous: lastSample?.previous,
             heading: lastSample?.heading,
